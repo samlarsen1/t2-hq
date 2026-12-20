@@ -469,11 +469,16 @@ Per lot, from the ledger and the price store:
   value of its remaining lots. For sold shares, lots are matched first in, first out within the
   same source.
 
-The Sheets sink writes a `lot_performance` tab, refreshed daily, ready to chart.
+*(In review: `t2-r2` `t2r2 performance`, stacked on the ledger.)* Per-lot returns go to a
+`lot_performance` table and the per-source comparison to `source_performance`, both rebuilt on
+every run and exported with `t2r2 export`. The default benchmark is `VWRP.L` (FTSE All-World in
+GBP). XIRR per source counts the buy lots as if held; first-in-first-out realised profit is still
+to do. The Sheets sink will write both tables as tabs, refreshed daily, ready to chart.
 
 ### Commands
 
 - `t2r2 ingest [--full] [--no-t212]`, `t2r2 export DIR`, `t2r2 sources` *(in review)*;
+  `t2r2 performance` *(in review)*;
   `t2r2 sync [--sink sheets]` *(next)*.
 - `t2-hq` agent tool `trades(ticker, since)`: read-only queries over the ledger file, so questions such as
   "what has d2 bought in RIO this year and at what average?" are answered from the ledger rather
@@ -544,7 +549,8 @@ default, through the usual reviewed pull request.
 8. **Trade ledger** (Part 8), in `t2-r2`: `t2-d2` records each trade's Trading212 order id
    *(in review)*; SQLite ingest, attribution and CSV export *(in review: `t2-r2` 0.1.0)*;
    then the optional Google Sheets sink.
-9. **Forward returns** (Part 9, item 2): the first measurement, from the ledger.
+9. **Forward returns** (Part 9, item 2): the first measurement, from the ledger. *(in review:
+   `t2r2 performance` in `t2-r2`, the first droid on `t2-core`'s price store)*
 10. **Backtester** (Part 9, item 1), with its results passed to `t2-3po advise` as evidence.
 11. **Better signals** (Part 9, items 3–8), each as a `strategy.yaml` option, off by default,
     justified by the backtest before it's turned on.
