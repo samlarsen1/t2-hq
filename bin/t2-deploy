@@ -222,13 +222,18 @@ cmd_deploy() {
   done < <(installed_units "$prefix")
 
   install -m 0644 "$tmp"/* "$UNIT_DIR/"
+  # daemon-reload applies a changed schedule to a running timer. Timers are started, never
+  # restarted: restarting one forgets its last trigger, and systemd then fires at once every slot
+  # that passed since the timer was first started (a deploy at 20:28 ran the 08:30, 15:00, 15:30
+  # and 20:00 trading sessions again). Starting a running timer does nothing, and a new timer
+  # counts from now, so neither fires a past slot.
   $SYSTEMCTL --user daemon-reload
   local timer
   for timer in "$tmp"/*.timer; do
     [[ -e "$timer" ]] || continue
     timer="$(basename "$timer")"
     $SYSTEMCTL --user enable -q "$timer"
-    $SYSTEMCTL --user restart "$timer"
+    $SYSTEMCTL --user start "$timer"
   done
   # Long-running services (those with an [Install] section) start now and at boot.
   local service
