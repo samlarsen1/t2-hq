@@ -8,14 +8,14 @@ import logging
 import os
 import sys
 
-from pydantic_ai.exceptions import AgentRunError
+from pydantic_ai.exceptions import AgentRunError, FallbackExceptionGroup
 from pydantic_ai.messages import ModelMessage
 
 from .agent import Deps, build_agent
 from .config import Settings
 from .digest import advice_messages
 from .droids import Droids
-from .llm import build_model
+from .llm import build_model, describe_error
 from .prs import PullRequestError, PullRequests
 from .service import Ask, Orchestrator, format_status
 from .store import Store
@@ -42,9 +42,13 @@ def _asker(settings: Settings, droids: Droids) -> Ask:
     async def ask(question: str, history: list[ModelMessage]) -> str:
         try:
             result = await agent.run(question, deps=Deps(droids), message_history=history)
+        except FallbackExceptionGroup as exc:
+            logger.error("agent_failed error=%s", describe_error(exc))
+            return "I couldn't answer that: every model failed. Try again in a few minutes."
         except AgentRunError as exc:
-            logger.error("agent_failed error=%s", type(exc).__name__)
+            logger.error("agent_failed error=%s", describe_error(exc))
             return f"I couldn't answer that: the model failed ({type(exc).__name__})."
+        logger.info("agent_finished model=%s", result.response.model_name)
         return result.output
 
     return ask

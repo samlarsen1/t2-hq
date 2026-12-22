@@ -66,7 +66,9 @@ place, change or cancel an order.
   the droid's Telegram messages off, and keeps the dry run's report out of the droid's history.
 - **Only one chat is answered:** `TELEGRAM_CHAT_ID`. Everything else is ignored.
 - **Model:** Gemini's free tier by default (paced and retried), or Ollama
-  (`MODEL_PROVIDER=ollama`), optionally as a fallback (`OLLAMA_FALLBACK=true`).
+  (`MODEL_PROVIDER=ollama`), optionally as a fallback (`OLLAMA_FALLBACK=true`). `GEMINI_MODEL` is
+  a comma-separated list: a request that fails, or has no answer after 30 seconds, goes to the
+  next model. The log line `agent_finished` names the model that answered.
 
 Only one process may poll a Telegram bot. t2-d2 only *sends* with the same bot, which is fine;
 don't run a second poller. Dropped connections are normal: polling backs off from 1 second to at
