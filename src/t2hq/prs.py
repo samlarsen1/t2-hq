@@ -79,7 +79,8 @@ class PullRequests:
         runner: Runner = run_process,
     ) -> None:
         self.droids = droids
-        self.repos_dir = repos_dir
+        # Absolute, because git and gh run in other directories than this process.
+        self.repos_dir = repos_dir.resolve()
         self.github_token = github_token
         self.gh = gh
         self.git_url = git_url

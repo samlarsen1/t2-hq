@@ -15,7 +15,7 @@ from t2hq.droids import Droids
 from t2hq.prs import PullRequest, PullRequestError
 from t2hq.service import Orchestrator
 from t2hq.store import HISTORY_EXCHANGES, Store
-from t2hq.telegram import Buttons, Update
+from t2hq.telegram import Buttons, TelegramError, Update
 
 CHAT = 42
 
@@ -294,3 +294,72 @@ async def test_open_pr_button(setup: tuple[Orchestrator, FakeBot, list[str]], ap
     )
     await orchestrator.handle(bad)
     assert bot.answers[-1] == "Not a suggestion id"
+
+
+class Stop(Exception):
+    """Ends the endless poll loop."""
+
+
+async def test_polling_backs_off_and_recovers(
+    setup: tuple[Orchestrator, FakeBot, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    orchestrator, bot, _ = setup
+    dropped = TelegramError("getUpdates: ReadError")
+    limited = TelegramError("getUpdates: Too Many Requests", retry_after=40)
+    steps: list[Exception | list[Update]] = [
+        *[dropped] * 8,
+        [],
+        dropped,
+        limited,
+        Stop(),
+    ]
+    waits: list[float] = []
+
+    async def updates(offset: int | None, timeout: int) -> list[Update]:
+        step = steps.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return step
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr(bot, "updates", updates)
+    monkeypatch.setattr("t2hq.service.asyncio.sleep", sleep)
+    with pytest.raises(Stop):
+        await orchestrator.poll_loop()
+    assert waits == [1, 2, 4, 8, 16, 32, 60, 60, 1, 40]
+
+
+async def test_an_expired_button_press_still_acts(
+    setup: tuple[Orchestrator, FakeBot, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Telegram refuses to acknowledge an old press, for example after the host slept."""
+    orchestrator, bot, _ = setup
+
+    async def too_old(callback_id: str, text: str = "") -> None:
+        raise TelegramError("answerCallbackQuery: query is too old")
+
+    monkeypatch.setattr(bot, "answer_callback", too_old)
+    fake = FakePullRequests()
+    orchestrator.pull_requests = fake  # type: ignore[assignment]
+    for data in ("pr:e3a79f4f", "rej:e3a79f4f"):
+        await orchestrator.handle(
+            Update(update_id=1, chat_id=CHAT, message_id=5, callback_id="cb", callback_data=data)
+        )
+    assert fake.opened == ["e3a79f4f"]
+    assert bot.buttons == [[[("PR opened ✓", "noop")]], [[("Rejected ✓", "noop")]]]
+    assert bot.sent[-1][0] == "Rejected e3a79f4f"
+
+
+async def test_a_question_is_answered_without_the_typing_indicator(
+    setup: tuple[Orchestrator, FakeBot, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    orchestrator, bot, _ = setup
+
+    async def broken(chat_id: int) -> None:
+        raise TelegramError("sendChatAction: ReadError")
+
+    monkeypatch.setattr(bot, "typing", broken)
+    await orchestrator.handle(text(1, "hello"))
+    assert bot.sent[-1][0] == "answer to hello"

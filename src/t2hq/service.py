@@ -25,6 +25,8 @@ from .telegram import Buttons, TelegramError, Update
 
 logger = logging.getLogger(__name__)
 
+# The longest wait between failed polls, in seconds. It starts at 1 and doubles.
+MAX_POLL_BACKOFF = 60.0
 FAILED = frozenset({"failed", "config_error"})
 HELP = """\
 T2-HQ watches the droids and answers questions about them. It can read and dry-run, never trade.
@@ -77,7 +79,7 @@ class Orchestrator:
         droids: Droids,
         store: Store,
         ask: Ask,
-        poll_seconds: int = 50,
+        poll_seconds: int = 25,
         watch_seconds: int = 60,
         pull_requests: PullRequests | None = None,
     ) -> None:
@@ -100,13 +102,21 @@ class Orchestrator:
     async def poll_loop(self) -> None:
         offset_text = self.store.get("telegram_offset")
         offset = int(offset_text) if offset_text else None
+        failures = 0
         while True:
             try:
                 updates = await self.bot.updates(offset, self.poll_seconds)
             except TelegramError as exc:
-                logger.warning("telegram_poll_failed error=%s", exc)
-                await asyncio.sleep(15)
+                wait = min(exc.retry_after or 2.0 ** min(failures, 10), MAX_POLL_BACKOFF)
+                failures += 1
+                logger.warning(
+                    "telegram_poll_failed error=%s failures=%d retry_in=%.0fs", exc, failures, wait
+                )
+                await asyncio.sleep(wait)
                 continue
+            if failures:
+                logger.info("telegram_poll_recovered failures=%d", failures)
+                failures = 0
             for update in updates:
                 offset = update.update_id + 1
                 self.store.set("telegram_offset", str(offset))
@@ -144,7 +154,10 @@ class Orchestrator:
             self.store.clear_history(self.chat_id)
             await self.bot.send(self.chat_id, "Conversation cleared.")
         else:
-            await self.bot.typing(self.chat_id)
+            try:
+                await self.bot.typing(self.chat_id)
+            except TelegramError as exc:
+                logger.warning("telegram_typing_failed error=%s", exc)
             answer = await self.ask(text, self.store.history(self.chat_id))
             self.store.add_exchange(self.chat_id, text, answer)
             await self.bot.send(self.chat_id, answer)
@@ -153,7 +166,7 @@ class Orchestrator:
         parsed = parse_callback(update.callback_data)
         assert update.callback_id is not None
         if parsed is None:
-            await self.bot.answer_callback(update.callback_id, "Unknown button")
+            await self._acknowledge(update.callback_id, "Unknown button")
             return
         action, suggestion_id = parsed
         if action == OPEN_PR:
@@ -163,14 +176,14 @@ class Orchestrator:
         try:
             result = await self.droids.decide(suggestion_id, accept, "via Telegram")
         except DroidError as exc:
-            await self.bot.answer_callback(update.callback_id, str(exc)[:190])
+            await self._acknowledge(update.callback_id, str(exc)[:190])
             return
         if result.returncode != 0:
             message = (result.stderr.strip() or result.stdout.strip())[:190]
-            await self.bot.answer_callback(update.callback_id, message or "That failed")
+            await self._acknowledge(update.callback_id, message or "That failed")
             return
         word = "Accepted" if accept else "Rejected"
-        await self.bot.answer_callback(update.callback_id, f"{word} {suggestion_id}")
+        await self._acknowledge(update.callback_id, f"{word} {suggestion_id}")
         if update.message_id is not None:
             await self.bot.set_buttons(self.chat_id, update.message_id, [[(f"{word} ✓", "noop")]])
 
@@ -178,12 +191,12 @@ class Orchestrator:
         """Make the suggested change in a pull request, then record the suggestion as accepted."""
         assert update.callback_id is not None
         if self.pull_requests is None:
-            await self.bot.answer_callback(update.callback_id, "Pull requests aren't set up")
+            await self._acknowledge(update.callback_id, "Pull requests aren't set up")
             return
         if not SUGGESTION_ID.match(suggestion_id):
-            await self.bot.answer_callback(update.callback_id, "Not a suggestion id")
+            await self._acknowledge(update.callback_id, "Not a suggestion id")
             return
-        await self.bot.answer_callback(update.callback_id, "Opening a pull request...")
+        await self._acknowledge(update.callback_id, "Opening a pull request...")
         try:
             pr = await self.pull_requests.open(suggestion_id)
         except PullRequestError as exc:
@@ -202,6 +215,14 @@ class Orchestrator:
         )
         if update.message_id is not None:
             await self.bot.set_buttons(self.chat_id, update.message_id, [[("PR opened ✓", "noop")]])
+
+    async def _acknowledge(self, callback_id: str, text: str) -> None:
+        """Answer a button press. If it's too old to answer, send the text instead."""
+        try:
+            await self.bot.answer_callback(callback_id, text)
+        except TelegramError as exc:
+            logger.warning("telegram_acknowledge_failed error=%s", exc)
+            await self._safe_send(text)
 
     async def _safe_send(self, text: str, buttons: Buttons | None = None) -> None:
         try:

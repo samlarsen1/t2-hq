@@ -15,8 +15,8 @@ class Settings(BaseSettings):
     # The bot, and the one chat it answers. Messages from any other chat are ignored.
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: int | None = None
-    # Long-poll timeout for getUpdates, in seconds.
-    telegram_poll_seconds: int = Field(default=50, ge=1, le=60)
+    # Long-poll timeout for getUpdates, in seconds. Connections left idle for longer get dropped.
+    telegram_poll_seconds: int = Field(default=25, ge=1, le=60)
 
     # Both choices are free: Gemini's free tier, or a local model served by Ollama.
     model_provider: Literal["google", "ollama"] = "google"
