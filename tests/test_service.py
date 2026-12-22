@@ -13,11 +13,12 @@ from conftest import ADVICE, report
 from t2hq.digest import advice_messages, failure_alert, parse_callback, review_messages
 from t2hq.droids import Droids
 from t2hq.prs import PullRequest, PullRequestError
-from t2hq.service import Orchestrator
+from t2hq.service import Orchestrator, merge_buttons
 from t2hq.store import HISTORY_EXCHANGES, Store
 from t2hq.telegram import Buttons, TelegramError, Update
 
 CHAT = 42
+MERGE: Buttons = [[("🔀 Review and merge on GitHub", "https://github.com/owner/t2-d2/pull/31")]]
 
 
 class FakeBot:
@@ -278,7 +279,8 @@ async def test_open_pr_button(setup: tuple[Orchestrator, FakeBot, list[str]], ap
     assert fake.opened == ["e3a79f4f"]
     assert bot.answers[-1] == "Opening a pull request..."
     assert bot.sent[-1][0].startswith("Opened https://github.com/owner/t2-d2/pull/31")
-    assert bot.buttons[-1] == [[("PR opened ✓", "noop")]]
+    assert bot.buttons[-1] == MERGE
+    assert bot.sent[-1][1] == MERGE
     log = (apps / "t2-3po/.venv/bin/calls.log").read_text()
     assert (
         "suggestions accept e3a79f4f --note pull request https://github.com/owner/t2-d2/pull/31"
@@ -348,7 +350,7 @@ async def test_an_expired_button_press_still_acts(
             Update(update_id=1, chat_id=CHAT, message_id=5, callback_id="cb", callback_data=data)
         )
     assert fake.opened == ["e3a79f4f"]
-    assert bot.buttons == [[[("PR opened ✓", "noop")]], [[("Rejected ✓", "noop")]]]
+    assert bot.buttons == [MERGE, [[("Rejected ✓", "noop")]]]
     assert bot.sent[-1][0] == "Rejected e3a79f4f"
 
 
@@ -363,3 +365,10 @@ async def test_a_question_is_answered_without_the_typing_indicator(
     monkeypatch.setattr(bot, "typing", broken)
     await orchestrator.handle(text(1, "hello"))
     assert bot.sent[-1][0] == "answer to hello"
+
+
+def test_merge_buttons_only_link_to_github_pull_requests() -> None:
+    assert merge_buttons("https://github.com/owner/t2-d2/pull/31") == MERGE
+    for url in ("https://example.com/owner/t2-d2/pull/31", "https://github.com/owner/t2-d2"):
+        with pytest.raises(ValueError):
+            merge_buttons(url)
