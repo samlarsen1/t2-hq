@@ -674,7 +674,7 @@ the deployed service before step 2.
     2. Backlog: issue form, labels, project; the known follow-ups filed as issues.
     3. Agent GitHub identity, branch protection, code owners, automated code review.
     4. `t2-3po` reviews and proposals as draft pull requests, with the rule changes above.
-    5. Telegram message for each pull request ready for review.
+    5. Telegram message for each pull request ready for review. *(in review: `t2-hq` 0.5.0)*
     6. Builder action on the `accepted` label.
     7. Weekly Ideator with the host digest.
     8. Deploy runner with its guards.

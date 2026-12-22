@@ -56,6 +56,7 @@ flowchart TB
     r2 -->|"order history, GET only"| t212
     r2 -->|"reads run reports"| exec
     agent -->|"reads the ledger"| r2
+    agent -->|"reads open pull requests"| gh[("GitHub")]
     d2 & k2 & c3po --> yahoo
 
     d2 -.->|"session summaries"| tg

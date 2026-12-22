@@ -17,6 +17,7 @@ from .digest import advice_messages
 from .droids import Droids
 from .llm import build_model, describe_error
 from .prs import PullRequestError, PullRequests
+from .pulls import Pulls
 from .service import Ask, Orchestrator, format_status
 from .store import Store
 from .telegram import Telegram
@@ -54,10 +55,13 @@ def _asker(settings: Settings, droids: Droids) -> Ask:
     return ask
 
 
+def _token(settings: Settings) -> str | None:
+    return settings.github_token.get_secret_value() if settings.github_token else None
+
+
 def _pull_requests(settings: Settings, droids: Droids) -> PullRequests:
-    token = settings.github_token.get_secret_value() if settings.github_token else None
     return PullRequests(
-        droids, settings.state_dir / "repos", github_token=token, gh=settings.gh_path
+        droids, settings.state_dir / "repos", github_token=_token(settings), gh=settings.gh_path
     )
 
 
@@ -93,6 +97,8 @@ async def _serve(settings: Settings) -> int:
         poll_seconds=settings.telegram_poll_seconds,
         watch_seconds=settings.watch_seconds,
         pull_requests=_pull_requests(settings, droids),
+        pulls=Pulls(droids, _token(settings), settings.gh_path) if settings.pulls_seconds else None,
+        pulls_seconds=settings.pulls_seconds,
     )
     logger.info("t2hq_started apps_dir=%s", settings.apps_dir.resolve())
     try:

@@ -57,7 +57,8 @@ place, change or cancel an order.
   `/reset` (forget the conversation), `/help`.
 - **It tells you** when t2-3po's weekly advice is ready, one message per suggestion; after each
   t2-3po review, each stock's recommendation in at most five lines; and when any droid run fails.
-  Each suggestion has three buttons:
+  It also tells you when a pull request on any T2 repository is
+  ready to review (see below). Each suggestion has three buttons:
   - **📝 Open PR:** t2-hq makes the change in a pull request on the droid's repository, for you
     to review and merge, and records the suggestion as accepted.
   - **✅ Accept:** you've made the change yourself.
@@ -112,6 +113,15 @@ button, or `t2-hq open-pr <id>` on the command line, opens a pull request.
 `gh` must be signed in for the service's user (`gh auth status`), or set `GITHUB_TOKEN` in
 `.env` to a fine-grained token limited to the `t2-*` repositories, with contents and pull
 requests write access.
+
+### Pull requests ready to review
+
+Every 5 minutes (`PULLS_SECONDS`; 0 turns it off) t2-hq lists the open pull requests on all seven
+repositories with `gh`. When one isn't a draft, has no conflicts and all its checks have passed, it
+sends the title with a **🔀 Review and merge on GitHub** button. You get one message per version, so
+new commits are announced again once their checks pass. Pull requests from forks are left out, and
+those already ready the first time t2-hq looks aren't announced. It only reads: you review and
+merge on GitHub.
 
 ### Without Telegram
 
