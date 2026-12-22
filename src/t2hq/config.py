@@ -5,8 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _split(names: str) -> list[str]:
+    return [name.strip() for name in names.split(",") if name.strip()]
 
 
 class Settings(BaseSettings):
@@ -21,7 +25,10 @@ class Settings(BaseSettings):
     # Both choices are free: Gemini's free tier, or a local model served by Ollama.
     model_provider: Literal["google", "ollama"] = "google"
     google_api_key: SecretStr | None = None
-    gemini_model: str = "gemini-3.7-flash"
+    # Flash models, comma-separated, in order of preference. A request that fails on one model
+    # (overloaded, out of quota, timed out) moves on to the next. Google retires model names, or
+    # routes them to a newer model; `t2-3po models` lists the ones a key can use.
+    gemini_model: str = "gemini-3.5-flash-lite,gemini-3.6-flash"
     gemini_min_interval_seconds: float = Field(default=7.0, ge=0)
     ollama_model: str = "qwen3:4b"
     ollama_base_url: str = "http://localhost:11434/v1"
@@ -42,3 +49,15 @@ class Settings(BaseSettings):
     gh_path: str = "gh"
 
     log_level: str = "INFO"
+
+    @field_validator("gemini_model")
+    @classmethod
+    def _names_a_model(cls, value: str) -> str:
+        if not _split(value):
+            raise ValueError("GEMINI_MODEL must name at least one model")
+        return value
+
+    @property
+    def gemini_models(self) -> list[str]:
+        """The Gemini models to try, in order, from the comma-separated ``GEMINI_MODEL``."""
+        return _split(self.gemini_model)
