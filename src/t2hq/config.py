@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     # used; a token here should be limited to the t2-* repos (contents and pull requests).
     github_token: SecretStr | None = None
     gh_path: str = "gh"
+    # How often to look for pull requests that are ready to review, in seconds. 0 turns it off.
+    pulls_seconds: int = Field(default=300, ge=0)
 
     log_level: str = "INFO"
 

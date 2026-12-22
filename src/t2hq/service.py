@@ -21,6 +21,7 @@ from .digest import (
 )
 from .droids import DROIDS, SUGGESTION_ID, DroidError, Droids
 from .prs import PullRequestError, PullRequests
+from .pulls import REPOS, Pulls, PullsError, ready_message
 from .store import Store
 from .telegram import Buttons, TelegramError, Update
 
@@ -92,6 +93,8 @@ class Orchestrator:
         poll_seconds: int = 25,
         watch_seconds: int = 60,
         pull_requests: PullRequests | None = None,
+        pulls: Pulls | None = None,
+        pulls_seconds: int = 300,
     ) -> None:
         self.bot = bot
         self.chat_id = chat_id
@@ -101,11 +104,13 @@ class Orchestrator:
         self.poll_seconds = poll_seconds
         self.watch_seconds = watch_seconds
         self.pull_requests = pull_requests
+        self.pulls = pulls
+        self.pulls_seconds = pulls_seconds
         self._tasks: set[asyncio.Task[None]] = set()
 
     async def run_forever(self) -> None:
         self.seed_watch()
-        await asyncio.gather(self.poll_loop(), self.watch_loop())
+        await asyncio.gather(self.poll_loop(), self.watch_loop(), self.pulls_loop())
 
     # --- Telegram ---------------------------------------------------------------------------
 
@@ -286,3 +291,42 @@ class Orchestrator:
             except (TelegramError, OSError) as exc:
                 logger.warning("watch_failed error=%s", exc)
             await asyncio.sleep(self.watch_seconds)
+
+    async def pulls_once(self) -> None:
+        """Announce each pull request that has become ready, once per version of it.
+
+        A repository's first listing only records what is already there, so nothing floods in. A
+        repository that can't be read doesn't hold up the others.
+        """
+        if self.pulls is None:
+            return
+        owner = await self.pulls.owner()
+        for repo in REPOS:
+            try:
+                ready = await self.pulls.ready(owner, repo)
+            except PullsError as exc:
+                logger.warning("pulls_failed repo=%s error=%s", repo, exc)
+                continue
+            seeded = self.store.get(f"pulls_seeded:{repo}") is not None
+            for pull in ready:
+                if self.store.is_seen("pull", pull.key):
+                    continue
+                if seeded:
+                    text = ready_message(pull)
+                    await self.bot.send(self.chat_id, text, merge_buttons(pull.url))
+                self.store.mark_seen("pull", pull.key)
+            if not seeded:
+                self.store.set(f"pulls_seeded:{repo}", "1")
+
+    async def pulls_loop(self) -> None:
+        if self.pulls is None:
+            return
+        while True:
+            try:
+                await self.pulls_once()
+            except (PullsError, TelegramError) as exc:
+                logger.warning("pulls_failed error=%s", exc)
+            except Exception:
+                # Never let this take the Telegram bot and the droid watcher down with it.
+                logger.exception("pulls_failed")
+            await asyncio.sleep(self.pulls_seconds)
