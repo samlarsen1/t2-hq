@@ -16,6 +16,7 @@ from typing import Any
 
 from .configedit import Change, EditError, apply_change
 from .droids import DroidError, Droids, Runner, run_process
+from .policy import config_category
 
 _SLUG = re.compile(r"github\.com[:/]+([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
 _DROIDS_WITH_CONFIG = frozenset({"t2-d2", "t2-k2"})
@@ -52,8 +53,10 @@ def _title(change: Change) -> str:
 
 def _body(suggestion: dict[str, Any], change: Change) -> str:
     evidence = "\n".join(f"- {item}" for item in suggestion.get("evidence") or [])
+    category = config_category(change.file)
     return (
-        f"Suggested by t2-3po (`{suggestion.get('id')}`, confidence "
+        (f"**{category.title}.** Needs the operator's approval.\n\n" if category else "")
+        + f"Suggested by t2-3po (`{suggestion.get('id')}`, confidence "
         f"{suggestion.get('confidence')}) and accepted by the operator in Telegram. "
         "t2-hq applied the change to the file; the model wrote none of it.\n\n"
         f"**Change:** `{change.file}`: `{change.target}` "

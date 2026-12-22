@@ -536,13 +536,15 @@ draft pull requests too.
 
 1. **GitHub is the record and the gate.** Ideas, options, work, reviews and approvals live in
    GitHub issues and pull requests. Nothing changes without a pull request the operator merges.
-2. **Agents never merge and never hold a Trading212 key.** Building happens where no trading key
+2. **Agents hold no Trading212 key, and the category of a change decides who merges it.** Patches and
+   small improvements may merge themselves once the operator switches that on; features, stock
+   configuration and strategy never do. The rules are code (`policy.py`), not a model's judgement.
+   Building happens where no trading key
    exists; tests already mock Trading212. The order path stays rule-based, with no LLM in it.
-3. **Unattended work runs in the cloud; only host-bound work runs on the host.** The host may
-   sleep and its network drops; the droids and their run reports must stay on it, ideas and
-   builds need not.
-4. **Agents have their own GitHub identity** (a machine user or GitHub App), so their pull
-   requests can be formally approved by the operator and branch protection can require it.
+3. **Building runs on the host,** on the operator's own Claude Code login, so it needs no paid API.
+   It stops while the host sleeps, which only delays it. Ideas may still run in the cloud.
+4. **Agents use the operator's GitHub login for now.** Neither the model nor the code it writes can
+   reach it. A GitHub App of their own comes before a higher daily limit or trading code.
 5. **Every agent has a cap and an off switch:** bounded runs per week, bounded concurrency, a
    spend limit, and a `factory:paused` switch that stops all of them.
 
@@ -553,8 +555,8 @@ draft pull requests too.
 weekly ──▶ [Ideator] ──issues (label: idea)──▶ backlog: t2-hq issues + project │
              │                                 │  operator labels "accepted"   │
              │                                 ▼                               │
-             │                      [Builder] (Claude Code in Actions)         │
-             │                       branch + PR per repo, runs repo checks    │
+             │                      [Builder] (on the host, Claude Code)       │
+             │                       branch + PR, repo checks in a sandbox     │
              │                                 ▼                               │
              │                  CI + code review ──▶ PR ready for review       │
              └──────────────────────────────────┬─────────────────────────────┘
@@ -580,18 +582,20 @@ weekly ──▶ [Ideator] ──issues (label: idea)──▶ backlog: t2-hq is
    runs, ledger performance and `t2-3po` findings, as sanitised markdown, so the cloud agent never
    reads the host. Files at most three `idea` issues with evidence and options. The operator
    accepts one by labelling it `accepted`.
-3. **Builder.** Starts on the `accepted` label (or a separate `build` label, if accepting and
-   starting should be two steps), as the Claude Code GitHub Action. Follows the repo's
-   `CLAUDE.md`: a `feature/` or `bug/` branch, the repo's pre-commit checks, the version bump in
-   the same pull request, a pull request that links the issue; one pull request per repo, linked,
-   for a cross-repo change. At most two builds at once, with a turn and spend cap per run.
+3. **Builder** *(in review: `t2-hq` 0.7.0)*. A timer on the host. Daily, it upgrades vulnerable
+   dependencies without a model (category 1). It builds category 2 issues on their label and category 3
+   once `accepted`: Claude Code edits files with no shell, the repo's checks run in a sandbox, and
+   code raises the version and opens the pull request. One build at a time, two a day. Categories 4
+   and 5 come only from `t2-3po` suggestions. See
+   [decision 001](docs/decisions/001-change-categories.md).
 4. **Review.** Required CI and an automated code review on every pull request. Branch
    protection on `main`: pull request, passing checks and one approval (the operator's). Code
    owners on `t2d2-client`, the `t2-d2` engine and `t2-k2`'s order code, so `risk:trading` pull
    requests always need the operator. The `t2-hq` watcher polls `gh` and sends a Telegram message
    with the summary once checks pass, and a button linking to the pull request on `github.com`
    (`merge_buttons`), so it can open in the GitHub mobile app. The operator approves and merges there;
-   the orchestrator never merges.
+   the Builder merges only its own
+   category 1 and 2 pull requests, and only where that is switched on.
 5. **Reviews and proposals as pull requests.** `t2-3po` keeps running on the host (it needs the
    run reports and ledger). After each review `t2-hq` opens draft pull requests on its own, not
    only from the Open PR button: the review write-up to `t2-3po` `reviews/<date>-<name>.md`, and
@@ -607,8 +611,8 @@ weekly ──▶ [Ideator] ──issues (label: idea)──▶ backlog: t2-hq is
 
 | Where | Holds | Never holds |
 |---|---|---|
-| GitHub Actions (Ideator, Builder) | LLM key, the workflow's repo token | Trading212 keys, Telegram token |
-| `t2-hq` on the host | Telegram token, bot GitHub token (pull requests only), LLM key | Trading212 keys |
+| GitHub Actions (Ideator) | LLM key, the workflow's repo token | Trading212 keys, Telegram token |
+| `t2-hq` on the host | Telegram token, GitHub login, LLM key, Claude Code login (Builder) | Trading212 keys |
 | `t2-d2`, `t2-k2`, `t2-r2` | their own Trading212 keys | GitHub write access, LLM keys |
 
 ### Rules this changes
@@ -618,8 +622,8 @@ These are changed in the same pull request as the step that needs them, in `CLAU
 
 - "Only the Open PR button or `t2-hq open-pr` starts" a pull request: `t2-3po` output becomes
   draft pull requests on its own (step 5). Merging stays the operator's.
-- "Free models only": the Builder needs a capable coding model, which is paid. Decide a monthly
-  budget, or keep the Builder on a free model and accept weaker builds.
+- "Free models only": the Builder uses Claude Code on the operator's existing subscription, with no
+  paid API.
 - "Harvested data, caches, reports and proposals stay local": review write-ups would go to
   GitHub. Keep the `t2-3po` repo private, or commit only the proposal and its reasoning, not
   account values.
@@ -676,7 +680,7 @@ the deployed service before step 2.
     3. Agent GitHub identity, branch protection, code owners, automated code review.
     4. `t2-3po` reviews and proposals as draft pull requests, with the rule changes above.
     5. Telegram message for each pull request ready for review. *(in review: `t2-hq` 0.5.0)*
-    6. Builder action on the `accepted` label.
+    6. Builder, with a category for each kind of change. *(in review: `t2-hq` 0.7.0)*
     7. Weekly Ideator with the host digest.
     8. Deploy runner with its guards. *(in review: `t2-hq` 0.6.0)*
 

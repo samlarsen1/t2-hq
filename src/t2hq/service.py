@@ -20,8 +20,9 @@ from .digest import (
     review_messages,
 )
 from .droids import DROIDS, SUGGESTION_ID, DroidError, Droids
+from .policy import REPOS
 from .prs import PullRequestError, PullRequests
-from .pulls import REPOS, Pulls, PullsError, ready_message
+from .pulls import Pulls, PullsError, ready_message
 from .store import Store
 from .telegram import Buttons, TelegramError, Update
 

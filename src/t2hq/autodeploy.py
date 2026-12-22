@@ -46,6 +46,16 @@ def version_key(tag: str) -> tuple[int, ...]:
     return tuple(int(part) for part in match.groups()) if match else ()
 
 
+def write_result(results: Path, name: str, text: str) -> None:
+    """Leave a message for the orchestrator to send to the operator."""
+    results.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    path = results / f"{stamp}-{name}.json"
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"text": text}), encoding="utf-8")
+    temporary.replace(path)
+
+
 def default_lock_dir() -> Path:
     """Where the droids keep their run locks (``contract/t2contract.py``, ``lock_dir``)."""
     return Path(os.environ.get("T2_LOCK_DIR") or f"/run/user/{os.getuid()}/t2")
@@ -116,12 +126,7 @@ class AutoDeploy:
 
     def _report(self, name: str, text: str) -> None:
         logger.info("auto_deploy app=%s result=%s", name, text.splitlines()[0])
-        self.results.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-        path = self.results / f"{stamp}-{name}.json"
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"text": text}), encoding="utf-8")
-        temporary.replace(path)
+        write_result(self.results, name, text)
 
     # --- Steps ------------------------------------------------------------------------------
 
