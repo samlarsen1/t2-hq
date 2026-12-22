@@ -355,6 +355,13 @@ async def test_vulnerable_packages_are_upgraded(setup: Setup) -> None:
     assert await builder.run_once() and len(setup.sandbox.scripts) == scans  # once a day
 
 
+async def test_audits_leave_out_the_git_linked_t2core(setup: Setup) -> None:
+    assert await setup.make(patches=True, daily=0).run_once()
+    audits = [script for script in setup.sandbox.scripts if "pip-audit --strict" in script]
+    assert len(audits) == len(REPOS)
+    assert all("--no-emit-package t2core " in script for script in audits)
+
+
 async def test_a_patch_the_operator_closed_stays_closed(setup: Setup) -> None:
     builder = setup.make(patches=True, daily=0)
     setup.sandbox.audits = [{"lib": {"CVE-1": ["2.0"]}}, {}]

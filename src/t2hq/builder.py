@@ -479,14 +479,19 @@ class Builder:
     # --- Category 1: vulnerable dependencies --------------------------------------------------
 
     async def _audit(self, space: Workspace) -> dict[str, dict[str, bool]]:
-        """Known vulnerabilities in the lock file: package, then advisory and whether it's fixed."""
+        """Known vulnerabilities in the lock file: package, then advisory and whether it's fixed.
+
+        t2core is left out because pip-audit rejects its Git link. Its dependencies stay in, and
+        t2-core is audited as a repository of its own.
+        """
         await space.snapshot()
         every = "--all-packages --no-emit-workspace" if space.repo == "t2-d2" else ""
         result = await self._sandboxed(
             space,
             f"uv export --quiet --frozen {every or '--no-emit-project'} --no-hashes"
-            " --format requirements-txt -o /tmp/requirements.txt && { uv tool run pip-audit"
-            " --strict --disable-pip --no-deps -r /tmp/requirements.txt -f json -o /tmp/audit.json"
+            " --no-emit-package t2core --format requirements-txt -o /tmp/requirements.txt"
+            " && { uv tool run pip-audit --strict --disable-pip --no-deps"
+            " -r /tmp/requirements.txt -f json -o /tmp/audit.json"
             " >/dev/null || true; } && cat /tmp/audit.json",
         )
         try:
