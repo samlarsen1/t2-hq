@@ -589,7 +589,8 @@ weekly ──▶ [Ideator] ──issues (label: idea)──▶ backlog: t2-hq is
    protection on `main`: pull request, passing checks and one approval (the operator's). Code
    owners on `t2d2-client`, the `t2-d2` engine and `t2-k2`'s order code, so `risk:trading` pull
    requests always need the operator. The `t2-hq` watcher polls `gh` and sends a Telegram message
-   with the summary and the link once checks pass. The operator approves and merges on GitHub;
+   with the summary once checks pass, and a button linking to the pull request on `github.com`
+   (`merge_buttons`), so it can open in the GitHub mobile app. The operator approves and merges there;
    the orchestrator never merges.
 5. **Reviews and proposals as pull requests.** `t2-3po` keeps running on the host (it needs the
    run reports and ledger). After each review `t2-hq` opens draft pull requests on its own, not

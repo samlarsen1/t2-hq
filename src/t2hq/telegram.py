@@ -21,6 +21,7 @@ MAX_WAIT = 60.0
 # How long past the end of a long poll to wait for its answer, in seconds.
 POLL_GRACE = 10.0
 
+# Rows of (label, action). An https:// action opens that link; anything else is callback data.
 Buttons = list[list[tuple[str, str]]]
 
 
@@ -180,6 +181,10 @@ class Telegram:
 def _keyboard(buttons: Buttons) -> dict[str, Any]:
     return {
         "inline_keyboard": [
-            [{"text": label, "callback_data": data} for label, data in row] for row in buttons
+            [
+                {"text": label, "url" if action.startswith("https://") else "callback_data": action}
+                for label, action in row
+            ]
+            for row in buttons
         ]
     }

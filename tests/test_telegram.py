@@ -153,3 +153,12 @@ async def test_a_poll_fails_at_once_and_gives_up_soon_after_its_long_poll() -> N
     with pytest.raises(TelegramError):
         await telegram.updates(offset=None, timeout=25)
     assert timeouts == [35.0]  # one attempt: the poll loop does its own backing off
+
+
+async def test_a_link_button_opens_its_url() -> None:
+    telegram, calls = client(lambda r: ok({"message_id": 1}))
+    link = "https://github.com/owner/t2-d2/pull/31"
+    await telegram.send(42, "ready", [[("Review", link), ("Reject", "rej:x")]])
+    assert calls[0]["reply_markup"]["inline_keyboard"] == [
+        [{"text": "Review", "url": link}, {"text": "Reject", "callback_data": "rej:x"}]
+    ]

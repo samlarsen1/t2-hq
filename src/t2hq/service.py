@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 # The longest wait between failed polls, in seconds. It starts at 1 and doubles.
 MAX_POLL_BACKOFF = 60.0
+PULL_REQUEST_URL = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+$")
 FAILED = frozenset({"failed", "config_error"})
 HELP = """\
 T2-HQ watches the droids and answers questions about them. It can read and dry-run, never trade.
@@ -45,6 +47,14 @@ class Bot(Protocol):
     async def answer_callback(self, callback_id: str, text: str = "") -> None: ...
     async def set_buttons(self, chat_id: int, message_id: int, buttons: Buttons | None) -> None: ...
     async def typing(self, chat_id: int) -> None: ...
+
+
+def merge_buttons(url: str) -> Buttons:
+    """The button on every message that asks for a merge. The github.com pull request link is one
+    the GitHub mobile app can open; merging happens there, never here."""
+    if not PULL_REQUEST_URL.match(url):
+        raise ValueError("not a GitHub pull request link")
+    return [[("🔀 Review and merge on GitHub", url)]]
 
 
 def format_status(status: dict[str, Any]) -> str:
@@ -212,9 +222,10 @@ class Orchestrator:
             self.chat_id,
             f"{verb} {pr.url}\nReview and merge it, then redeploy. "
             f"Suggestion {suggestion_id} is marked accepted{recorded}.",
+            merge_buttons(pr.url),
         )
         if update.message_id is not None:
-            await self.bot.set_buttons(self.chat_id, update.message_id, [[("PR opened ✓", "noop")]])
+            await self.bot.set_buttons(self.chat_id, update.message_id, merge_buttons(pr.url))
 
     async def _acknowledge(self, callback_id: str, text: str) -> None:
         """Answer a button press. If it's too old to answer, send the text instead."""

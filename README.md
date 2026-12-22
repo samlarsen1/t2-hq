@@ -113,6 +113,11 @@ When you press 📝 Open PR, code (not the model) makes the change:
    change, and unless the current value is still what the suggestion saw.
 3. It commits on `task/3po-<id>`, pushes, and opens the pull request with `gh`. The droid's CI
    runs on it. A second press links to the same pull request.
+4. The reply has a **🔀 Review and merge on GitHub** button that links to the pull request, and so
+   does the original suggestion.
+
+To have the links open in the GitHub app on a phone, install and sign in to it. If Telegram opens
+them in its own browser instead, turn off the in-app browser in Telegram's settings.
 
 After you merge, release and deploy the droid as usual. The agent has no tool for this: only the
 button, or `t2-hq open-pr <id>` on the command line, opens a pull request.
