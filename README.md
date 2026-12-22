@@ -38,6 +38,7 @@ export T2_APPS=~/apps/t2          # or set it in ~/.config/t2/deploy.conf
 bin/t2-deploy release t2-k2 v0.2.0   # tag a clean, tested main and push the tag
 bin/t2-deploy deploy t2-k2           # deploy the newest tag and install its systemd user units
 bin/t2-deploy status                 # versions, last runs and timers
+bin/t2-deploy pending                # what is merged or released but not deployed yet
 bin/t2-deploy undeploy t2-k2         # remove the units; keeps .env and var/
 
 bin/t2-contract check                # every droid's t2contract.py matches contract/

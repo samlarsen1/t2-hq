@@ -677,7 +677,8 @@ the deployed service before step 2.
     5. Telegram message for each pull request ready for review.
     6. Builder action on the `accepted` label.
     7. Weekly Ideator with the host digest.
-    8. Deploy runner with its guards.
+    8. Deploy runner with its guards. *(`bin/t2-deploy pending`, which finds what it would deploy, is
+       in review)*
 
 ### Rolling out step 2
 

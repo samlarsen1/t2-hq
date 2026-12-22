@@ -6,6 +6,7 @@
 #   t2-deploy deploy   <droid> [tag]    check out a tag in $T2_APPS and install its systemd units
 #   t2-deploy undeploy <droid>          stop and remove the droid's units (keeps .env and var/)
 #   t2-deploy status                    deployed versions, timers and each droid's last run
+#   t2-deploy pending                   what is merged or released but not deployed; changes nothing
 #
 # Apps: the droids t2-d2 t2-k2 t2-bb8 t2-3po t2-r2, and t2-hq itself (the orchestrator service).
 #
@@ -38,7 +39,7 @@ die() { echo "t2-deploy: $*" >&2; exit 1; }
 info() { echo "==> $*"; }
 
 usage() {
-  sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 2
 }
 
@@ -82,6 +83,12 @@ import sys, tomllib
 with open(sys.argv[1], "rb") as handle:
     print(tomllib.load(handle)["project"]["version"])
 PY
+}
+
+# The same, from a pyproject.toml on standard input.
+toml_version() {
+  python3 -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["project"]["version"])' \
+    2>/dev/null
 }
 
 cmd_check() {
@@ -301,6 +308,43 @@ cmd_status() {
   fi
 }
 
+# What each droid still needs, with the command for it. Exits 1 if a droid couldn't be checked.
+cmd_pending() {
+  require_apps
+  local droid repo app url tag main deployed ahead failed=0
+  for droid in "${DROIDS[@]}"; do
+    repo="$T2_SRC/$droid" app="$T2_APPS/$droid"
+    if [[ ! -e "$repo/.git" ]] || ! git -C "$repo" fetch -q --tags origin main 2>/dev/null; then
+      printf '%-7s %s\n' "$droid" "couldn't fetch $repo"
+      failed=1
+      continue
+    fi
+    url="$(git -C "$repo" remote get-url origin)"
+    if ! tag="$(latest_tag "$url")" \
+      || ! main="v$(git -C "$repo" show "origin/main:$(version_file "$droid")" | toml_version)"; then
+      printf '%-7s %s\n' "$droid" "couldn't read its versions"
+      failed=1
+      continue
+    fi
+    deployed="$(git -C "$app" describe --tags --always 2>/dev/null || true)"
+
+    if [[ "$main" != "$tag" && "$(printf '%s\n' "$main" "$tag" | sort -V | tail -n 1)" == "$main" ]]; then
+      printf '%-7s %s\n' "$droid" "$main is merged, not released: t2-deploy release $droid $main"
+    elif [[ "$deployed" != "$tag" ]]; then
+      printf '%-7s %s\n' "$droid" \
+        "$tag is released, ${deployed:-nothing} is deployed: t2-deploy deploy $droid $tag"
+    else
+      ahead="$(git -C "$repo" rev-list --count --no-merges "refs/tags/$tag..origin/main")"
+      if [[ "$ahead" -gt 0 ]]; then
+        printf '%-7s %s\n' "$droid" "up to date ($tag); $ahead commit(s) on main without a version bump"
+      else
+        printf '%-7s %s\n' "$droid" "up to date ($tag)"
+      fi
+    fi
+  done
+  return "$failed"
+}
+
 [[ $# -ge 1 ]] || usage
 command="$1"
 shift
@@ -310,6 +354,7 @@ case "$command" in
   deploy) [[ $# -ge 1 && $# -le 2 ]] || usage; known_droid "$1"; cmd_deploy "$@" ;;
   undeploy) [[ $# -eq 1 ]] || usage; known_droid "$1"; cmd_undeploy "$1" ;;
   status) [[ $# -eq 0 ]] || usage; cmd_status ;;
+  pending) [[ $# -eq 0 ]] || usage; cmd_pending ;;
   -h | --help | help) usage ;;
   *) usage ;;
 esac
