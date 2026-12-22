@@ -426,3 +426,4 @@ def test_the_sandbox_hides_the_home_directory(tmp_path: Path) -> None:
     assert (work / "made").exists()
     assert result.stderr.count("No such file or directory") == 3
     assert "secret" not in result.stdout and "HOME=/tmp" in result.stdout
+    assert "UV_PYTHON=3.12" in result.stdout and "UV_CONCURRENT_BUILDS=1" in result.stdout

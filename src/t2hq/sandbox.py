@@ -46,6 +46,12 @@ class Sandbox:
             "UV_CACHE_DIR": "/cache/uv",
             "UV_PYTHON_INSTALL_DIR": "/cache/python",
             "UV_LINK_MODE": "copy",
+            # Without this, a repository with no .python-version gets the newest Python, which may
+            # have no wheels yet. Compiling numpy and pandas on every core used up the memory.
+            "UV_PYTHON": "3.12",
+            "UV_CONCURRENT_BUILDS": "1",
+            "CARGO_BUILD_JOBS": "4",
+            "MAKEFLAGS": "-j4",
             "PRE_COMMIT_HOME": "/cache/pre-commit",
         }.items():
             argv += ["--setenv", name, value]
