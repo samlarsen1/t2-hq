@@ -259,7 +259,21 @@ class Orchestrator:
                 self.store.mark_seen("report", f"{name}/{path.name}")
         self.store.set("watch_seeded", "1")
 
+    async def deploys_once(self) -> None:
+        """Pass on what the deploy runner did (``autodeploy``)."""
+        for path in sorted((self.droids.state_dir / "deploys").glob("*.json")):
+            if self.store.is_seen("deploy", path.name):
+                continue
+            try:
+                text = str(json.loads(path.read_text(encoding="utf-8"))["text"])
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                logger.warning("deploy_result_unreadable name=%s error=%s", path.name, exc)
+            else:
+                await self.bot.send(self.chat_id, text)
+            self.store.mark_seen("deploy", path.name)
+
     async def watch_once(self) -> None:
+        await self.deploys_once()
         for path in self.droids.advice_files():
             if self.store.is_seen("advice", path.name):
                 continue

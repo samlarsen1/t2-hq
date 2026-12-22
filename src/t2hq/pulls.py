@@ -1,6 +1,6 @@
 """Pull requests that are ready for the operator to review, read from GitHub with ``gh``.
 
-Read-only: it lists pull requests and never approves, merges, comments or pushes.
+Read-only: it lists pull requests and issues, and never approves, merges, comments or pushes.
 """
 
 from __future__ import annotations
@@ -100,6 +100,14 @@ class Pulls:
             return repo_slug(remote).split("/")[0]
         except PullRequestError as exc:
             raise PullsError(str(exc)) from None
+
+    async def has_open_issue(self, owner: str, repo: str, label: str) -> bool:
+        argv = [self.gh, "issue", "list", "-R", f"{owner}/{repo}", "--state", "open"]
+        out = await self._cmd([*argv, "--label", label, "--limit", "1", "--json", "number"], 60)
+        try:
+            return bool(json.loads(out))
+        except ValueError:
+            raise PullsError("unexpected gh output") from None
 
     async def ready(self, owner: str, repo: str) -> list[ReadyPull]:
         """The repository's open pull requests that are ready to review, oldest first."""

@@ -30,6 +30,9 @@ directory:
   through `configedit.py`, whose every edit is verified against the parsed YAML. Only the
   Open PR button or `t2-hq open-pr` starts it: never give the agent a tool that pushes or opens
   pull requests, and never let model output reach a file or a git command.
+- **Only merged version bumps deploy themselves.** `autodeploy.py` runs `bin/t2-deploy` from its own
+  timer, with no model involved. Keep its guards (run times, run lock, one try per version,
+  `factory:paused`), and never give the agent a tool that releases or deploys.
 - **Never log or raise the Telegram token.** It is in every Bot API URL, so `telegram.py` errors
   carry no URL or request, and the `httpx` loggers stay at WARNING.
 - **The orchestrator never places orders** and holds no Trading212 key. Trading stays in

@@ -600,8 +600,8 @@ weekly ──▶ [Ideator] ──issues (label: idea)──▶ backlog: t2-hq is
    and pull requests on those repos. Model output still never reaches a command line.
 6. **Deploy runner.** On the host, in `t2-hq`: when a merged pull request has bumped a droid's
    version, run `bin/t2-deploy release` and `deploy`, and report to Telegram. It doesn't deploy
-   within ten minutes of one of the droid's timers or while its run lock is held. `t2-d2` and
-   `t2-k2` may wait for a Deploy button instead; otherwise the merge is the approval.
+   close to one of the droid's timers or while its run lock is held. The merge is the approval for
+   every app, `t2-d2` and `t2-k2` included.
 
 ### Keys
 
@@ -678,8 +678,7 @@ the deployed service before step 2.
     5. Telegram message for each pull request ready for review. *(in review: `t2-hq` 0.5.0)*
     6. Builder action on the `accepted` label.
     7. Weekly Ideator with the host digest.
-    8. Deploy runner with its guards. *(`bin/t2-deploy pending`, which finds what it would deploy, is
-       in review)*
+    8. Deploy runner with its guards. *(in review: `t2-hq` 0.6.0)*
 
 ### Rolling out step 2
 

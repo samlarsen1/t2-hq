@@ -91,7 +91,7 @@ sequenceDiagram
     S->>H: "open a PR for 1 and 3", or a question
     H->>G: pull request with the YAML change
     S->>G: review and merge
-    Note over R,G: The change takes effect at the next deploy.<br/>Nothing is applied automatically.
+    Note over R,G: The change takes effect at the next deploy,<br/>which follows a merged version bump.
 ```
 
 ## Who may do what
@@ -103,7 +103,7 @@ sequenceDiagram
 | `t2-bb8` | instrument metadata, at most one harvest per 20 hours | its data folder (local only, not in git) | none | weekly |
 | `t2-3po` | GET only | its reports and suggestions | Gemini Flash (free tier) or Ollama | daily review of 2 stocks; weekly advice |
 | `t2-r2` | GET only (order history) | its ledger (`var/ledger.db`) | none | daily |
-| `t2-hq` | none | pull requests, Telegram, its own state | Gemini Flash or Ollama | always on |
+| `t2-hq` | none | pull requests, Telegram, its own state; its deploy runner writes release tags and the deployed apps | Gemini Flash or Ollama | always on |
 
 ## Where things live
 

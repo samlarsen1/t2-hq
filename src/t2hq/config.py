@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     # How often to look for pull requests that are ready to review, in seconds. 0 turns it off.
     pulls_seconds: int = Field(default=300, ge=0)
 
+    # The apps whose merged version bumps `t2-hq auto-deploy` releases and deploys, comma-separated.
+    # Empty turns it off.
+    auto_deploy: str = "t2-d2,t2-k2,t2-bb8,t2-3po,t2-r2,t2-hq"
+
     log_level: str = "INFO"
 
     @field_validator("gemini_model")
@@ -58,6 +62,18 @@ class Settings(BaseSettings):
         if not _split(value):
             raise ValueError("GEMINI_MODEL must name at least one model")
         return value
+
+    @field_validator("auto_deploy")
+    @classmethod
+    def _names_apps(cls, value: str) -> str:
+        unknown = set(_split(value)) - {"t2-d2", "t2-k2", "t2-bb8", "t2-3po", "t2-r2", "t2-hq"}
+        if unknown:
+            raise ValueError(f"AUTO_DEPLOY has unknown apps: {', '.join(sorted(unknown))}")
+        return value
+
+    @property
+    def auto_deploy_apps(self) -> list[str]:
+        return _split(self.auto_deploy)
 
     @property
     def gemini_models(self) -> list[str]:
