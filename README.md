@@ -136,6 +136,29 @@ new commits are announced again once their checks pass. Pull requests from forks
 those already ready the first time t2-hq looks aren't announced. It only reads: you review and
 merge on GitHub.
 
+### Automatic deploys
+
+Merging a version bump is the approval to deploy it. Every 10 minutes `t2-hq-deploy.timer` runs
+`t2-hq auto-deploy`, which compares each app's `main` with what is deployed. For a newer version it
+runs `bin/t2-deploy release` (the droid's tests, then the tag) and `bin/t2-deploy deploy`, and the bot
+tells you the result and the command to go back.
+
+- **Never near a run:** a droid isn't deployed within 15 minutes before or 10 minutes after one of its
+  timers, or while it is running. It waits for a later pass.
+- **One try per version:** if a release or deploy fails, or you go back to an older version, that
+  version is left alone. A failed release is tried again when `main` changes.
+- **Your checkouts aren't touched:** it works in its own clones under `var/deploy-src/`.
+- **No version bump, no deploy.** An app that was never deployed is left to you.
+- **To pause it,** put the `factory:paused` label on any open t2-hq issue. If GitHub can't be asked, it
+  does nothing. To turn it off, set `AUTO_DEPLOY=` (or list only some apps) in `.env`.
+
+Whatever reaches `main` with a version bump goes live, including on the droids that trade, so protect
+`main` in every repository.
+
+```bash
+journalctl --user -u t2-hq-deploy.service      # what it did
+```
+
 ### Without Telegram
 
 ```bash

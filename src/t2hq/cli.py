@@ -12,6 +12,7 @@ from pydantic_ai.exceptions import AgentRunError, FallbackExceptionGroup
 from pydantic_ai.messages import ModelMessage
 
 from .agent import Deps, build_agent
+from .autodeploy import AutoDeploy
 from .config import Settings
 from .digest import advice_messages
 from .droids import Droids
@@ -109,6 +110,16 @@ async def _serve(settings: Settings) -> int:
     return EXIT_OK
 
 
+async def _auto_deploy(settings: Settings) -> int:
+    if not settings.auto_deploy_apps:
+        logger.info("auto_deploy_off")
+        return EXIT_OK
+    droids = _droids(settings)
+    pulls = Pulls(droids, _token(settings), settings.gh_path)
+    runner = AutoDeploy(droids, pulls, settings.state_dir, settings.auto_deploy_apps)
+    return EXIT_OK if await runner.run_once() else EXIT_FAILED
+
+
 async def _status(settings: Settings) -> int:
     print(format_status(await _droids(settings).status()))
     return EXIT_OK
@@ -151,6 +162,9 @@ def _parser() -> argparse.ArgumentParser:
     ask = commands.add_parser("ask", help="Ask the assistant one question and print the answer")
     ask.add_argument("question")
     commands.add_parser("digest", help="Print the latest advice digest as it would be sent")
+    commands.add_parser(
+        "auto-deploy", help="Release and deploy merged version bumps once (run by a timer)"
+    )
     open_pr = commands.add_parser(
         "open-pr", help="Make a t2-3po suggestion's change in a pull request on the droid's repo"
     )
@@ -170,6 +184,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_serve(settings))
     if args.command == "status":
         return asyncio.run(_status(settings))
+    if args.command == "auto-deploy":
+        return asyncio.run(_auto_deploy(settings))
     if args.command == "ask":
         return asyncio.run(_ask(settings, args.question))
     if args.command == "open-pr":

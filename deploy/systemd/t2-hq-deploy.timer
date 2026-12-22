@@ -1,0 +1,9 @@
+[Unit]
+Description=Every 10 minutes: T2-HQ deploy runner
+
+[Timer]
+OnCalendar=*:0/10
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
