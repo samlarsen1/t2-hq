@@ -525,6 +525,120 @@ default, through the usual reviewed pull request.
    buying back on a dip beats holding after FX fees, and how long trimmed cash sits idle before
    `t2-d2` deploys it.
 
+## Part 10: the software factory *(planned)*
+
+The goal is that T2 improves itself with the operator as reviewer: an agent proposes features,
+the operator accepts some, agents build them as pull requests, the operator approves and merges,
+and merged releases deploy themselves. Investment reviews and configuration proposals arrive as
+draft pull requests too.
+
+### Principles
+
+1. **GitHub is the record and the gate.** Ideas, options, work, reviews and approvals live in
+   GitHub issues and pull requests. Nothing changes without a pull request the operator merges.
+2. **Agents never merge and never hold a Trading212 key.** Building happens where no trading key
+   exists; tests already mock Trading212. The order path stays rule-based, with no LLM in it.
+3. **Unattended work runs in the cloud; only host-bound work runs on the host.** The host may
+   sleep and its network drops; the droids and their run reports must stay on it, ideas and
+   builds need not.
+4. **Agents have their own GitHub identity** (a machine user or GitHub App), so their pull
+   requests can be formally approved by the operator and branch protection can require it.
+5. **Every agent has a cap and an off switch:** bounded runs per week, bounded concurrency, a
+   spend limit, and a `factory:paused` switch that stops all of them.
+
+### Components
+
+```
+             ┌──────────────────────── GitHub (cloud) ────────────────────────┐
+weekly ──▶ [Ideator] ──issues (label: idea)──▶ backlog: t2-hq issues + project │
+             │                                 │  operator labels "accepted"   │
+             │                                 ▼                               │
+             │                      [Builder] (Claude Code in Actions)         │
+             │                       branch + PR per repo, runs repo checks    │
+             │                                 ▼                               │
+             │                  CI + code review ──▶ PR ready for review       │
+             └──────────────────────────────────┬─────────────────────────────┘
+                                                │ gh polling
+ ┌──────────────────────────── host ────────────▼──────────────────────────────┐
+ │ t2-hq: watcher ─▶ Telegram "t2-d2 #34 ready: <link>" ─▶ operator merges     │
+ │        deploy runner: merged version bump ─▶ bin/t2-deploy release + deploy │
+ │ t2-3po (local data) ─▶ reviews and proposals ─▶ draft PRs (bot token)       │
+ │ droids: timers and run reports, unchanged                                   │
+ └─────────────────────────────────────────────────────────────────────────────┘
+```
+
+1. **Backlog.** GitHub issues in `t2-hq`, from an issue form: problem, evidence, options (each
+   with its trade-offs), recommendation, repos touched, size, risk. Labels carry the lifecycle
+   (`idea` → `accepted` → `building` → `in-review`, closed by the merged pull request), the repo,
+   and `risk:trading` for anything touching order code or `stocks.yaml`. A GitHub project gives
+   the board. A decision between options is recorded in `docs/decisions/NNN-<name>.md` in the
+   same pull request as the change; this file stays the narrative of where T2 is going. The
+   follow-ups already known (Sheets sink, FIFO realised profit per source, the backtester, moving
+   the droids onto `t2-core`) are the first issues.
+2. **Ideator.** Weekly, as a cloud scheduled agent or scheduled GitHub Action. Reads this plan,
+   open issues (no duplicates), CI failures, and a weekly digest exported by `t2-hq`: failed
+   runs, ledger performance and `t2-3po` findings, as sanitised markdown, so the cloud agent never
+   reads the host. Files at most three `idea` issues with evidence and options. The operator
+   accepts one by labelling it `accepted`.
+3. **Builder.** Starts on the `accepted` label (or a separate `build` label, if accepting and
+   starting should be two steps), as the Claude Code GitHub Action. Follows the repo's
+   `CLAUDE.md`: a `feature/` or `bug/` branch, the repo's pre-commit checks, the version bump in
+   the same pull request, a pull request that links the issue; one pull request per repo, linked,
+   for a cross-repo change. At most two builds at once, with a turn and spend cap per run.
+4. **Review.** Required CI and an automated code review on every pull request. Branch
+   protection on `main`: pull request, passing checks and one approval (the operator's). Code
+   owners on `t2d2-client`, the `t2-d2` engine and `t2-k2`'s order code, so `risk:trading` pull
+   requests always need the operator. The `t2-hq` watcher polls `gh` and sends a Telegram message
+   with the summary and the link once checks pass. The operator approves and merges on GitHub;
+   the orchestrator never merges.
+5. **Reviews and proposals as pull requests.** `t2-3po` keeps running on the host (it needs the
+   run reports and ledger). After each review `t2-hq` opens draft pull requests on its own, not
+   only from the Open PR button: the review write-up to `t2-3po` `reviews/<date>-<name>.md`, and
+   configuration proposals to `t2-d2/config/*.yaml` through `configedit.py`, whose every edit is
+   verified against the parsed YAML. It pushes with a fine-grained bot token limited to contents
+   and pull requests on those repos. Model output still never reaches a command line.
+6. **Deploy runner.** On the host, in `t2-hq`: when a merged pull request has bumped a droid's
+   version, run `bin/t2-deploy release` and `deploy`, and report to Telegram. It doesn't deploy
+   within ten minutes of one of the droid's timers or while its run lock is held. `t2-d2` and
+   `t2-k2` may wait for a Deploy button instead; otherwise the merge is the approval.
+
+### Keys
+
+| Where | Holds | Never holds |
+|---|---|---|
+| GitHub Actions (Ideator, Builder) | LLM key, the workflow's repo token | Trading212 keys, Telegram token |
+| `t2-hq` on the host | Telegram token, bot GitHub token (pull requests only), LLM key | Trading212 keys |
+| `t2-d2`, `t2-k2`, `t2-r2` | their own Trading212 keys | GitHub write access, LLM keys |
+
+### Rules this changes
+
+These are changed in the same pull request as the step that needs them, in `CLAUDE.md`,
+`ARCHITECTURE.md` and Design decisions below:
+
+- "Only the Open PR button or `t2-hq open-pr` starts" a pull request: `t2-3po` output becomes
+  draft pull requests on its own (step 5). Merging stays the operator's.
+- "Free models only": the Builder needs a capable coding model, which is paid. Decide a monthly
+  budget, or keep the Builder on a free model and accept weaker builds.
+- "Harvested data, caches, reports and proposals stay local": review write-ups would go to
+  GitHub. Keep the `t2-3po` repo private, or commit only the proposal and its reasoning, not
+  account values.
+
+### Known problem first: Telegram
+
+The Telegram interface didn't respond reliably. Seen on 2026-12-21 and 22, and fixed in `t2-hq`
+0.3.1:
+
+- **Polling:** about 340 failed `getUpdates` polls in 14 days, mostly dropped connections, each
+  followed by a fixed 15 second pause. Polls are now shorter, and back off from 1 second.
+- **Replies and buttons:** messages were never retried, and a button press too old for Telegram to
+  acknowledge was abandoned. Both are now handled.
+- **Open PR:** it was attempted, and failed. The state directory is relative, so git, running inside
+  `var/repos`, cloned to `var/repos/var/repos/<droid>`, while the code read `var/repos/<droid>`. The
+  path is now absolute.
+
+The factory relies on Telegram for notifications, so confirm `/status`, a question and Open PR on
+the deployed service before step 2.
+
 ## Documentation fixes
 
 - `t2-d2`'s README mode table doesn't match `config/strategy.yaml` (cash deployed per run and
@@ -554,6 +668,15 @@ default, through the usual reviewed pull request.
 10. **Backtester** (Part 9, item 1), with its results passed to `t2-3po advise` as evidence.
 11. **Better signals** (Part 9, items 3–8), each as a `strategy.yaml` option, off by default,
     justified by the backtest before it's turned on.
+12. **Software factory** (Part 10), one step at a time:
+    1. Fix Telegram polling and the nested clone path under `var/repos`.
+    2. Backlog: issue form, labels, project; the known follow-ups filed as issues.
+    3. Agent GitHub identity, branch protection, code owners, automated code review.
+    4. `t2-3po` reviews and proposals as draft pull requests, with the rule changes above.
+    5. Telegram message for each pull request ready for review.
+    6. Builder action on the `accepted` label.
+    7. Weekly Ideator with the host digest.
+    8. Deploy runner with its guards.
 
 ### Rolling out step 2
 
