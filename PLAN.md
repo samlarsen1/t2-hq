@@ -625,13 +625,19 @@ These are changed in the same pull request as the step that needs them, in `CLAU
 
 ### Known problem first: Telegram
 
-The Telegram interface doesn't respond reliably. Seen on 2026-12-21: 340 failed `getUpdates`
-polls in 14 days (mostly `ReadError` and timeouts), no conversation history, and no repo ever
-cloned under `var/repos`, so no pull request was ever attempted: the cause is not that the
-service runs from `$T2_APPS`, since it already works in its own clones. There is also a nested
-`var/var/` in the deployed `t2-hq`, a sign of a relative path. Reproduce by sending `/advice`,
-pressing Open PR and following `journalctl --user -u t2-hq -f`; then fix polling (reconnect and
-back off, shorter long-poll) and the path. The factory relies on Telegram for notifications.
+The Telegram interface didn't respond reliably. Seen on 2026-12-21 and 22, and fixed in `t2-hq`
+0.3.1:
+
+- **Polling:** about 340 failed `getUpdates` polls in 14 days, mostly dropped connections, each
+  followed by a fixed 15 second pause. Polls are now shorter, and back off from 1 second.
+- **Replies and buttons:** messages were never retried, and a button press too old for Telegram to
+  acknowledge was abandoned. Both are now handled.
+- **Open PR:** it was attempted, and failed. The state directory is relative, so git, running inside
+  `var/repos`, cloned to `var/repos/var/repos/<droid>`, while the code read `var/repos/<droid>`. The
+  path is now absolute.
+
+The factory relies on Telegram for notifications, so confirm `/status`, a question and Open PR on
+the deployed service before step 2.
 
 ## Documentation fixes
 
@@ -663,7 +669,7 @@ back off, shorter long-poll) and the path. The factory relies on Telegram for no
 11. **Better signals** (Part 9, items 3–8), each as a `strategy.yaml` option, off by default,
     justified by the backtest before it's turned on.
 12. **Software factory** (Part 10), one step at a time:
-    1. Fix Telegram polling and the nested `var/var/` path.
+    1. Fix Telegram polling and the nested clone path under `var/repos`.
     2. Backlog: issue form, labels, project; the known follow-ups filed as issues.
     3. Agent GitHub identity, branch protection, code owners, automated code review.
     4. `t2-3po` reviews and proposals as draft pull requests, with the rule changes above.
