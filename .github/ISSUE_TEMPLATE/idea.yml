@@ -29,6 +29,13 @@ body:
       options: [t2-hq, t2-d2, t2-k2, t2-bb8, t2-3po, t2-r2, t2-core]
     validations: {required: true}
   - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      description: Add the matching cat label too. The Builder starts on 1 and 2 without asking, and on 3 once it is accepted.
+      options: [1 Vulnerability or patch, 2 Small improvement, 3 New feature, 4 Stock configuration, 5 Strategy or thesis]
+    validations: {required: true}
+  - type: dropdown
     id: size
     attributes:
       label: Size

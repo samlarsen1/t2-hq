@@ -8,6 +8,8 @@ from typing import Literal
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .policy import MAY_MERGE_ITSELF, REPOS, Category
+
 
 def _split(names: str) -> list[str]:
     return [name.strip() for name in names.split(",") if name.strip()]
@@ -54,6 +56,18 @@ class Settings(BaseSettings):
     # Empty turns it off.
     auto_deploy: str = "t2-d2,t2-k2,t2-bb8,t2-3po,t2-r2,t2-hq"
 
+    # The Builder (`t2-hq build`): how many issues it may build a day (0: none), and whether it
+    # opens pull requests that upgrade vulnerable dependencies.
+    builder_daily: int = Field(default=2, ge=0, le=20)
+    builder_patches: bool = True
+    # Claude Code, on the operator's own login. Looked for on the path, then in the usual places.
+    claude_path: str = "claude"
+    claude_model: str = "opus"
+    # Categories (policy.py) whose pull requests may merge themselves: empty, "1" or "1,2".
+    auto_merge: str = ""
+    # And in which repositories. Not the ones that place orders, unless they are added here.
+    auto_merge_repos: str = "t2-hq,t2-bb8,t2-3po,t2-r2,t2-core"
+
     log_level: str = "INFO"
 
     @field_validator("gemini_model")
@@ -70,6 +84,29 @@ class Settings(BaseSettings):
         if unknown:
             raise ValueError(f"AUTO_DEPLOY has unknown apps: {', '.join(sorted(unknown))}")
         return value
+
+    @field_validator("auto_merge")
+    @classmethod
+    def _names_categories(cls, value: str) -> str:
+        if set(_split(value)) - {str(int(category)) for category in MAY_MERGE_ITSELF}:
+            raise ValueError("AUTO_MERGE can only name categories 1 and 2")
+        return value
+
+    @field_validator("auto_merge_repos")
+    @classmethod
+    def _names_repos(cls, value: str) -> str:
+        unknown = set(_split(value)) - set(REPOS)
+        if unknown:
+            raise ValueError(f"AUTO_MERGE_REPOS has unknown names: {', '.join(sorted(unknown))}")
+        return value
+
+    @property
+    def auto_merge_categories(self) -> list[Category]:
+        return [Category(int(number)) for number in _split(self.auto_merge)]
+
+    @property
+    def auto_merge_repo_names(self) -> list[str]:
+        return _split(self.auto_merge_repos)
 
     @property
     def auto_deploy_apps(self) -> list[str]:

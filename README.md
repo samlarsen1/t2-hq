@@ -159,6 +159,43 @@ Whatever reaches `main` with a version bump goes live, including on the droids t
 journalctl --user -u t2-hq-deploy.service      # what it did
 ```
 
+### The Builder
+
+Every 20 minutes `t2-hq-build.timer` runs `t2-hq build`. It turns backlog issues into pull requests
+with Claude Code, on your own login. How much it may do alone depends on the kind of change:
+
+| Category (label) | Work starts | Merge |
+|---|---|---|
+| 1 Vulnerability or patch (`cat:1-patch`) | on its own | itself, if `AUTO_MERGE` includes 1 |
+| 2 Small improvement (`cat:2-improvement`) | on its own, once an issue has the label | itself, if `AUTO_MERGE` includes 2 |
+| 3 New feature (`cat:3-feature`) | when you add `accepted` | you |
+| 4 Stock configuration (`cat:4-config`) | when you press Open PR on a t2-3po suggestion | you |
+| 5 Strategy or thesis (`cat:5-thesis`) | when you press Open PR on a t2-3po suggestion | you |
+
+**`AUTO_MERGE` is empty by default, so you merge everything.** Set it to `1`, and later `1,2`, in `.env`.
+It can't name 3, 4 or 5. An accepted issue without a category counts as 3.
+
+- **Finding work:** once a day it checks every repository's locked dependencies for known
+  vulnerabilities and opens an upgrade. No model is involved. Everything else comes from open t2-hq
+  issues that you wrote, oldest first, with one `repo:` label. At most `BUILDER_DAILY` a day.
+- **A label is only a claim.** What a pull request really changes can raise its category. Even with
+  `AUTO_MERGE` on, it waits for you if it touches guarded files (workflows, deploy units, Trading212
+  clients, the factory's own rules), adds a dependency, rewrites existing tests or is over 300 lines.
+  The pull request says why.
+- **Trading droids:** it never writes code in `t2-d2` or `t2-k2`. It does open dependency patches there,
+  which you merge unless you add them to `AUTO_MERGE_REPOS`.
+- **If it gives up,** the issue gets the `stuck` label and the bot tells you why. Remove the label to try
+  again.
+- **To pause it,** put `factory:paused` on any open t2-hq issue. This stops deploys too.
+
+Claude Code can only edit files in one directory: it has no shell. The tests run in a `bwrap` sandbox
+without your home directory or logins. The host needs `bwrap`, `uv`, `gh` and a signed-in `claude`, and
+builds count towards your Claude usage limits. Run `bin/t2-labels apply` once to create the labels.
+
+```bash
+journalctl --user -u t2-hq-build.service       # what it did
+```
+
 ### Without Telegram
 
 ```bash

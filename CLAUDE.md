@@ -26,13 +26,19 @@ directory:
   dry run through `Droids.dry_run`, which builds the command in code and refuses
   `FORBIDDEN_ARGS`. Never add a tool, command or button that trades, edits a droid's files, or
   passes text from the model into a command line.
-- **Pull requests are code-written and operator-started.** `prs.py` applies a stored suggestion
+- **Strategy pull requests are code-written and operator-started.** `prs.py` applies a stored suggestion
   through `configedit.py`, whose every edit is verified against the parsed YAML. Only the
   Open PR button or `t2-hq open-pr` starts it: never give the agent a tool that pushes or opens
   pull requests, and never let model output reach a file or a git command.
 - **Only merged version bumps deploy themselves.** `autodeploy.py` runs `bin/t2-deploy` from its own
   timer, with no model involved. Keep its guards (run times, run lock, one try per version,
   `factory:paused`), and never give the agent a tool that releases or deploys.
+- **`policy.py` decides what the factory does alone.** Categories 3 to 5 always wait for the operator's
+  merge; never add a setting that changes that. A new module that guards something goes in its
+  `_GUARDED` list. The Builder (`builder.py`) builds only issues the operator wrote, merges only the
+  exact commit it pushed, and never writes code in the repositories that trade.
+- **The Builder's model gets no shell, and repository code runs only in `sandbox.py`.** Never give
+  Claude Code a tool beyond files in one directory, or the sandbox a login or the home directory.
 - **Never log or raise the Telegram token.** It is in every Bot API URL, so `telegram.py` errors
   carry no URL or request, and the `httpx` loggers stay at WARNING.
 - **The orchestrator never places orders** and holds no Trading212 key. Trading stays in

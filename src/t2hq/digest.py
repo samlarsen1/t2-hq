@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from .droids import report_summary
+from .policy import config_category
 from .telegram import Buttons
 
 ACCEPT = "acc"
@@ -31,10 +32,12 @@ def advice_messages(run: dict[str, Any]) -> list[tuple[str, Buttons | None]]:
     messages: list[tuple[str, Buttons | None]] = [(header, None)]
     for number, s in enumerate(suggestions, start=1):
         evidence = "\n".join(f"- {item}" for item in s.get("evidence") or [])
+        category = config_category(str(s.get("file") or ""))
         repeat = " (suggested before)" if s.get("repeat") else ""
         text = (
             f"{number}. {_title(s)}{repeat}\n"
-            f"Confidence: {s.get('confidence')}\n"
+            + (f"{category.title}\n" if category else "")
+            + f"Confidence: {s.get('confidence')}\n"
             f"Change: {s.get('droid')} {s.get('file')}: {s.get('target')} "
             f"{s.get('current') or '(new)'} -> {s.get('proposed')}\n\n"
             f"Why: {s.get('rationale')}\n"

@@ -10,7 +10,8 @@ from typing import Any
 import pytest
 
 from t2hq.droids import DroidError, Droids, ProcessResult
-from t2hq.pulls import REPOS, Pulls, PullsError, checks_passed, is_ready
+from t2hq.policy import REPOS
+from t2hq.pulls import Pulls, PullsError, checks_passed, is_ready
 from t2hq.service import Orchestrator
 from t2hq.store import Store
 from t2hq.telegram import TelegramError

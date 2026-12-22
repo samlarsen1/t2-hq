@@ -1,0 +1,9 @@
+[Unit]
+Description=Every 20 minutes: T2-HQ Builder
+
+[Timer]
+OnCalendar=*:5/20
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

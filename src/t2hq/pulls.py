@@ -1,6 +1,7 @@
 """Pull requests that are ready for the operator to review, read from GitHub with ``gh``.
 
-Read-only: it lists pull requests and issues, and never approves, merges, comments or pushes.
+The checks here only read. ``gh_cmd`` is for ``builder``, which opens pull requests and merges the
+ones ``policy`` lets it.
 """
 
 from __future__ import annotations
@@ -15,7 +16,6 @@ from typing import Any
 from .droids import DroidError, Droids, Runner, run_process
 from .prs import PullRequestError, repo_slug
 
-REPOS = ("t2-hq", "t2-d2", "t2-k2", "t2-bb8", "t2-3po", "t2-r2", "t2-core")
 FIELDS = "number,title,url,isDraft,isCrossRepository,mergeable,headRefOid,statusCheckRollup"
 _PASSED = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
 MAX_TITLE_CHARS = 200
@@ -91,6 +91,15 @@ class Pulls:
             detail = " ".join(result.stderr.strip().splitlines()[-1:])
             raise PullsError(f"{argv[0]} failed: {detail[:300]}")
         return result.stdout
+
+    async def gh_cmd(self, *args: str, timeout: float = 120) -> str:
+        """Run ``gh`` for the Builder, the one caller that also writes."""
+        return await self._cmd([self.gh, *args], timeout)
+
+    @property
+    def credentials(self) -> str:
+        """A git credential helper that uses the same login, for one push."""
+        return f"!{self.gh} auth git-credential"
 
     async def owner(self) -> str:
         """The GitHub owner of all the repositories, from the deployed t2-d2's remote."""

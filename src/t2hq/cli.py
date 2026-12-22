@@ -13,12 +13,14 @@ from pydantic_ai.messages import ModelMessage
 
 from .agent import Deps, build_agent
 from .autodeploy import AutoDeploy
+from .builder import Builder
 from .config import Settings
 from .digest import advice_messages
 from .droids import Droids
 from .llm import build_model, describe_error
 from .prs import PullRequestError, PullRequests
 from .pulls import Pulls
+from .sandbox import Sandbox
 from .service import Ask, Orchestrator, format_status
 from .store import Store
 from .telegram import Telegram
@@ -120,6 +122,22 @@ async def _auto_deploy(settings: Settings) -> int:
     return EXIT_OK if await runner.run_once() else EXIT_FAILED
 
 
+async def _build(settings: Settings) -> int:
+    pulls = Pulls(_droids(settings), _token(settings), settings.gh_path)
+    builder = Builder(
+        pulls,
+        Sandbox(settings.state_dir / "builder" / "cache"),
+        settings.state_dir,
+        daily=settings.builder_daily,
+        patches=settings.builder_patches,
+        auto_merge=settings.auto_merge_categories,
+        auto_merge_repos=settings.auto_merge_repo_names,
+        claude=settings.claude_path,
+        model=settings.claude_model,
+    )
+    return EXIT_OK if await builder.run_once() else EXIT_FAILED
+
+
 async def _status(settings: Settings) -> int:
     print(format_status(await _droids(settings).status()))
     return EXIT_OK
@@ -165,6 +183,9 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser(
         "auto-deploy", help="Release and deploy merged version bumps once (run by a timer)"
     )
+    commands.add_parser(
+        "build", help="Patch dependencies and build the next backlog issue once (run by a timer)"
+    )
     open_pr = commands.add_parser(
         "open-pr", help="Make a t2-3po suggestion's change in a pull request on the droid's repo"
     )
@@ -186,6 +207,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_status(settings))
     if args.command == "auto-deploy":
         return asyncio.run(_auto_deploy(settings))
+    if args.command == "build":
+        return asyncio.run(_build(settings))
     if args.command == "ask":
         return asyncio.run(_ask(settings, args.question))
     if args.command == "open-pr":
