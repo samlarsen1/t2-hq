@@ -1,0 +1,122 @@
+"""Pull requests that are ready for the operator to review, read from GitHub with ``gh``.
+
+Read-only: it lists pull requests and never approves, merges, comments or pushes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .droids import DroidError, Droids, Runner, run_process
+from .prs import PullRequestError, repo_slug
+
+REPOS = ("t2-hq", "t2-d2", "t2-k2", "t2-bb8", "t2-3po", "t2-r2", "t2-core")
+FIELDS = "number,title,url,isDraft,isCrossRepository,mergeable,headRefOid,statusCheckRollup"
+_PASSED = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
+MAX_TITLE_CHARS = 200
+
+
+class PullsError(Exception):
+    """GitHub couldn't be read."""
+
+
+@dataclass(frozen=True)
+class ReadyPull:
+    repo: str
+    number: int
+    title: str
+    url: str
+    head: str
+
+    @property
+    def key(self) -> str:
+        """Identifies this version of the pull request: new commits make a new key."""
+        return f"{self.repo}#{self.number}@{self.head}"
+
+
+def checks_passed(rollup: list[dict[str, Any]]) -> bool:
+    """Whether there are checks and every one has finished without failing.
+
+    A check run has a ``conclusion``, empty while it runs; a commit status has a ``state``.
+    """
+    return bool(rollup) and all(
+        (check.get("conclusion") or check.get("state")) in _PASSED for check in rollup
+    )
+
+
+def is_ready(pull: Mapping[str, Any]) -> bool:
+    """Whether to tell the operator. The repositories may be public, so pull requests from forks,
+    whose titles anyone can write, are left out."""
+    return (
+        not pull["isDraft"]
+        and not pull["isCrossRepository"]
+        and pull["mergeable"] != "CONFLICTING"
+        and checks_passed(pull["statusCheckRollup"] or [])
+    )
+
+
+def ready_message(pull: ReadyPull) -> str:
+    return (
+        f"🟢 {pull.repo} #{pull.number} is ready to review: checks passed\n{pull.title}\n{pull.url}"
+    )
+
+
+class Pulls:
+    def __init__(
+        self,
+        droids: Droids,
+        github_token: str | None = None,
+        gh: str = "gh",
+        runner: Runner = run_process,
+    ) -> None:
+        self.droids = droids
+        self.github_token = github_token
+        self.gh = gh
+        self._run = runner
+
+    async def _cmd(self, argv: list[str], timeout: float) -> str:
+        env = {**os.environ, "GH_PROMPT_DISABLED": "1"}
+        if self.github_token:
+            env["GH_TOKEN"] = self.github_token
+        try:
+            result = await self._run(argv, Path.cwd(), env, timeout)
+        except (DroidError, OSError) as exc:
+            raise PullsError(f"{argv[0]}: {type(exc).__name__}") from None
+        if result.returncode != 0:
+            detail = " ".join(result.stderr.strip().splitlines()[-1:])
+            raise PullsError(f"{argv[0]} failed: {detail[:300]}")
+        return result.stdout
+
+    async def owner(self) -> str:
+        """The GitHub owner of all the repositories, from the deployed t2-d2's remote."""
+        app = str(self.droids.app("t2-d2"))
+        remote = await self._cmd(["git", "-C", app, "remote", "get-url", "origin"], 30)
+        try:
+            return repo_slug(remote).split("/")[0]
+        except PullRequestError as exc:
+            raise PullsError(str(exc)) from None
+
+    async def ready(self, owner: str, repo: str) -> list[ReadyPull]:
+        """The repository's open pull requests that are ready to review, oldest first."""
+        argv = [self.gh, "pr", "list", "-R", f"{owner}/{repo}", "--state", "open"]
+        out = await self._cmd([*argv, "--limit", "50", "--json", FIELDS], 60)
+        try:
+            pulls = [
+                ReadyPull(
+                    repo,
+                    int(pull["number"]),
+                    " ".join(str(pull["title"]).split())[:MAX_TITLE_CHARS],
+                    str(pull["url"]),
+                    str(pull["headRefOid"]),
+                )
+                for pull in json.loads(out)
+                if is_ready(pull)
+            ]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise PullsError(f"unexpected gh output ({type(exc).__name__})") from None
+        return sorted(pulls, key=lambda pull: pull.number)

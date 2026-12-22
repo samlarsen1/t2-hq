@@ -1,0 +1,169 @@
+"""Telling the operator about pull requests that are ready to review."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from t2hq.droids import DroidError, Droids, ProcessResult
+from t2hq.pulls import REPOS, Pulls, PullsError, checks_passed, is_ready
+from t2hq.service import Orchestrator
+from t2hq.store import Store
+from t2hq.telegram import TelegramError
+from test_service import CHAT, FakeBot
+
+PASSED = {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}
+RUNNING = {"__typename": "CheckRun", "status": "IN_PROGRESS", "conclusion": ""}
+
+
+def pull(number: int = 34, **changes: Any) -> dict[str, Any]:
+    return {
+        "number": number,
+        "title": "Add a thing",
+        "url": f"https://github.com/owner/t2-d2/pull/{number}",
+        "isDraft": False,
+        "isCrossRepository": False,
+        "mergeable": "MERGEABLE",
+        "headRefOid": "aaa",
+        "statusCheckRollup": [PASSED],
+        **changes,
+    }
+
+
+class GitHub:
+    """Stands in for git and gh: ``pulls`` by repository, and ``down`` repositories fail."""
+
+    def __init__(self) -> None:
+        self.pulls: dict[str, list[dict[str, Any]]] = {}
+        self.down: set[str] = set()
+        self.calls: list[list[str]] = []
+        self.tokens: set[str | None] = set()
+
+    async def run(
+        self, argv: Sequence[str], cwd: Path, env: dict[str, str], timeout: float
+    ) -> ProcessResult:
+        self.calls.append(list(argv))
+        if argv[0] == "git":
+            return ProcessResult(0, "git@github.com:owner/t2-d2.git\n", "")
+        self.tokens.add(env.get("GH_TOKEN"))
+        owner, repo = argv[argv.index("-R") + 1].split("/")
+        assert owner == "owner"
+        if repo in self.down:
+            return ProcessResult(1, "", "HTTP 502")
+        return ProcessResult(0, json.dumps(self.pulls.get(repo, [])), "")
+
+
+@pytest.fixture
+def github() -> GitHub:
+    return GitHub()
+
+
+@pytest.fixture
+def watcher(droids: Droids, tmp_path: Path, github: GitHub) -> tuple[Orchestrator, FakeBot]:
+    async def ask(question: str, history: list[Any]) -> str:
+        return ""
+
+    bot = FakeBot()
+    pulls = Pulls(droids, "token", runner=github.run)
+    store = Store(tmp_path / "state.db")
+    return Orchestrator(bot, CHAT, droids, store, ask, pulls=pulls), bot
+
+
+def test_checks_passed() -> None:
+    skipped = {"conclusion": "SKIPPED"}
+    assert checks_passed([PASSED, skipped, {"conclusion": "NEUTRAL"}, {"state": "SUCCESS"}])
+    assert not checks_passed([])  # CI hasn't started
+    for bad in (RUNNING, {"conclusion": "FAILURE"}, {"state": "PENDING"}, {}):
+        assert not checks_passed([PASSED, bad])
+
+
+def test_drafts_forks_and_conflicts_are_not_ready() -> None:
+    assert is_ready(pull())
+    assert not is_ready(pull(isDraft=True))
+    assert not is_ready(pull(isCrossRepository=True))
+    assert not is_ready(pull(mergeable="CONFLICTING"))
+    assert not is_ready(pull(statusCheckRollup=None))
+
+
+async def test_announces_each_version_once(
+    watcher: tuple[Orchestrator, FakeBot], github: GitHub
+) -> None:
+    orchestrator, bot = watcher
+    github.pulls["t2-d2"] = [pull(30)]
+    await orchestrator.pulls_once()
+    assert bot.sent == []  # already there on the first look
+
+    github.pulls["t2-d2"] = [pull(34, statusCheckRollup=[RUNNING]), pull(30)]
+    await orchestrator.pulls_once()
+    assert bot.sent == []
+
+    github.pulls["t2-d2"] = [pull(34, title="Add\na thing"), pull(30)]
+    await orchestrator.pulls_once()
+    await orchestrator.pulls_once()
+    [(text, buttons)] = bot.sent
+    assert text.startswith("🟢 t2-d2 #34 is ready to review: checks passed\nAdd a thing\n")
+    url = "https://github.com/owner/t2-d2/pull/34"
+    assert buttons == [[("🔀 Review and merge on GitHub", url)]]
+
+    github.pulls["t2-d2"] = [pull(34, headRefOid="bbb")]
+    await orchestrator.pulls_once()
+    assert len(bot.sent) == 2
+    assert github.tokens == {"token"}
+
+
+async def test_only_lists_pull_requests(
+    watcher: tuple[Orchestrator, FakeBot], github: GitHub
+) -> None:
+    await watcher[0].pulls_once()
+    assert all(argv[1:3] == ["pr", "list"] for argv in github.calls if argv[0] == "gh")
+    assert len(github.calls) == 1 + len(REPOS)
+
+
+async def test_a_failing_repository_does_not_stop_the_others(
+    watcher: tuple[Orchestrator, FakeBot], github: GitHub
+) -> None:
+    orchestrator, bot = watcher
+    github.down = {"t2-hq"}
+    await orchestrator.pulls_once()
+    github.pulls["t2-d2"] = [pull()]
+    github.pulls["t2-hq"] = [pull(17)]
+    github.down = set()
+    await orchestrator.pulls_once()  # t2-hq's first successful look, so #17 isn't announced
+    assert [text.split(" is")[0] for text, _ in bot.sent] == ["🟢 t2-d2 #34"]
+
+
+async def test_an_unsent_message_is_tried_again(
+    watcher: tuple[Orchestrator, FakeBot], github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    orchestrator, bot = watcher
+    await orchestrator.pulls_once()
+    github.pulls["t2-d2"] = [pull()]
+
+    async def broken(*_: Any) -> int:
+        raise TelegramError("sendMessage: ConnectError")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bot, "send", broken)
+        with pytest.raises(TelegramError):
+            await orchestrator.pulls_once()
+    await orchestrator.pulls_once()
+    assert len(bot.sent) == 1
+
+
+async def test_errors_from_gh(droids: Droids) -> None:
+    async def missing(*_: Any) -> ProcessResult:
+        raise FileNotFoundError("gh")
+
+    async def slow(*_: Any) -> ProcessResult:
+        raise DroidError("gh timed out")
+
+    async def garbled(*_: Any) -> ProcessResult:
+        return ProcessResult(0, "[{}]", "")
+
+    for runner in (missing, slow, garbled):
+        with pytest.raises(PullsError):
+            await Pulls(droids, runner=runner).ready("owner", "t2-d2")
