@@ -152,3 +152,19 @@ async def test_refuses_a_stale_suggestion(prs: PullRequests, github: Path, tmp_p
 async def test_unknown_suggestion(prs: PullRequests) -> None:
     with pytest.raises(PullRequestError, match="no suggestion deadbeef"):
         await prs.open("deadbeef")
+
+
+async def test_works_with_a_relative_state_directory(
+    droids: Droids, github: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The deployed service runs with STATE_DIR=var; git must not nest it under itself."""
+    monkeypatch.chdir(tmp_path)
+    prs = PullRequests(
+        droids,
+        Path("var/repos"),
+        gh=str(tmp_path / "bin/gh"),
+        git_url=f"file://{github}/{{slug}}.git",
+    )
+    assert (await prs.open("e3a79f4f")).created is True
+    assert (tmp_path / "var/repos/t2-d2/.git").is_dir()
+    assert not (tmp_path / "var/repos/var").exists()

@@ -5,6 +5,7 @@ The bot token is part of every request URL, so errors never include the URL or t
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,12 +14,25 @@ import httpx
 API = "https://api.telegram.org"
 # Telegram rejects messages over 4096 characters.
 MAX_MESSAGE = 4000
+# Attempts at a call before giving up. A long poll gets one: the poll loop does its own retrying.
+ATTEMPTS = 4
+# Never wait longer than this between attempts, whatever Telegram asks for, in seconds.
+MAX_WAIT = 60.0
+# How long past the end of a long poll to wait for its answer, in seconds.
+POLL_GRACE = 10.0
 
 Buttons = list[list[tuple[str, str]]]
 
 
 class TelegramError(Exception):
     """A Telegram API call failed. The message never contains the token."""
+
+    def __init__(
+        self, message: str, *, temporary: bool = False, retry_after: float | None = None
+    ) -> None:
+        super().__init__(message)
+        self.temporary = temporary
+        self.retry_after = retry_after
 
 
 @dataclass(frozen=True)
@@ -74,32 +88,63 @@ def split_message(text: str, limit: int = MAX_MESSAGE) -> list[str]:
 class Telegram:
     def __init__(self, token: str, http: httpx.AsyncClient | None = None) -> None:
         self._base = f"{API}/bot{token}"
-        self._http = http or httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=70.0))
+        self._http = http or httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=20.0))
 
     async def aclose(self) -> None:
         await self._http.aclose()
 
     async def _call(self, method: str, **params: Any) -> Any:
+        """Call the API, trying again after a temporary failure.
+
+        A connection can drop after Telegram has acted, so a message may rarely arrive twice;
+        that is better than not at all.
+        """
+        for attempt in range(1, ATTEMPTS + 1):
+            try:
+                return await self._call_once(method, params)
+            except TelegramError as exc:
+                if not exc.temporary or attempt == ATTEMPTS:
+                    raise
+                wait = exc.retry_after or 2.0 ** (attempt - 1)
+            await asyncio.sleep(min(wait, MAX_WAIT))
+        raise AssertionError("unreachable")
+
+    async def _call_once(
+        self, method: str, params: dict[str, Any], timeout: httpx.Timeout | None = None
+    ) -> Any:
         try:
-            response = await self._http.post(f"{self._base}/{method}", json=params)
+            response = await self._http.post(
+                f"{self._base}/{method}", json=params, timeout=timeout or self._http.timeout
+            )
         except httpx.HTTPError as exc:
-            raise TelegramError(f"{method}: {type(exc).__name__}") from None
+            raise TelegramError(f"{method}: {type(exc).__name__}", temporary=True) from None
+        temporary = response.status_code == 429 or response.status_code >= 500
         try:
             body = response.json()
         except ValueError:
-            raise TelegramError(f"{method}: HTTP {response.status_code}") from None
+            raise TelegramError(
+                f"{method}: HTTP {response.status_code}", temporary=temporary
+            ) from None
         if not body.get("ok"):
-            raise TelegramError(f"{method}: {body.get('description', response.status_code)}")
+            retry_after = (body.get("parameters") or {}).get("retry_after")
+            raise TelegramError(
+                f"{method}: {body.get('description', response.status_code)}",
+                temporary=temporary,
+                retry_after=None if retry_after is None else float(retry_after),
+            )
         return body.get("result")
 
     async def updates(self, offset: int | None, timeout: int) -> list[Update]:
+        """One long poll, without retries."""
         params: dict[str, Any] = {
             "timeout": timeout,
             "allowed_updates": ["message", "callback_query"],
         }
         if offset is not None:
             params["offset"] = offset
-        return [Update.parse(raw) for raw in await self._call("getUpdates", **params)]
+        limits = httpx.Timeout(10.0, read=timeout + POLL_GRACE)
+        result = await self._call_once("getUpdates", params, limits)
+        return [Update.parse(raw) for raw in result]
 
     async def send(self, chat_id: int, text: str, buttons: Buttons | None = None) -> int:
         """Send plain text, split if long; buttons go on the last part. Returns its message id."""

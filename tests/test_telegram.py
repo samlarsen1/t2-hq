@@ -11,6 +11,19 @@ import pytest
 
 from t2hq.telegram import Telegram, TelegramError, Update, split_message
 
+
+@pytest.fixture(autouse=True)
+def pauses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record the waits between attempts instead of sleeping."""
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr("t2hq.telegram.asyncio.sleep", sleep)
+    return waits
+
+
 TOKEN = "123456:SECRET-TOKEN"  # pragma: allowlist secret
 
 
@@ -94,3 +107,49 @@ async def test_errors_never_contain_the_token(handler: Any) -> None:
         await telegram.send(42, "hi")
     assert TOKEN not in str(caught.value) and "SECRET" not in repr(caught.value)
     assert caught.value.__cause__ is None
+
+
+async def test_a_send_is_retried_after_a_dropped_connection(pauses: list[float]) -> None:
+    attempts = 0
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise httpx.ReadError("dropped", request=request)
+        if attempts == 2:
+            return httpx.Response(502, text="<html>bad gateway</html>")
+        return ok({"message_id": 3})
+
+    telegram, _ = client(flaky)
+    assert await telegram.send(42, "hi") == 3
+    assert attempts == 3 and pauses == [1.0, 2.0]
+
+
+async def test_a_send_waits_as_long_as_telegram_asks(pauses: list[float]) -> None:
+    limited = {"ok": False, "description": "Too Many Requests", "parameters": {"retry_after": 5}}
+    responses = [httpx.Response(429, json=limited), ok({"message_id": 1})]
+    telegram, _ = client(lambda r: responses.pop(0))
+    await telegram.send(42, "hi")
+    assert pauses == [5.0]
+
+
+async def test_a_refused_send_is_not_retried(pauses: list[float]) -> None:
+    refused = {"ok": False, "description": "Bad Request"}
+    telegram, calls = client(lambda r: httpx.Response(400, json=refused))
+    with pytest.raises(TelegramError, match="Bad Request"):
+        await telegram.send(42, "hi")
+    assert len(calls) == 1 and pauses == []
+
+
+async def test_a_poll_fails_at_once_and_gives_up_soon_after_its_long_poll() -> None:
+    timeouts: list[float] = []
+
+    def drop(request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"]["read"])
+        raise httpx.ReadError("dropped", request=request)
+
+    telegram, _ = client(drop)
+    with pytest.raises(TelegramError):
+        await telegram.updates(offset=None, timeout=25)
+    assert timeouts == [35.0]  # one attempt: the poll loop does its own backing off

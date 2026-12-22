@@ -69,7 +69,8 @@ place, change or cancel an order.
   (`MODEL_PROVIDER=ollama`), optionally as a fallback (`OLLAMA_FALLBACK=true`).
 
 Only one process may poll a Telegram bot. t2-d2 only *sends* with the same bot, which is fine;
-don't run a second poller.
+don't run a second poller. Dropped connections are normal: polling backs off from 1 second to at
+most 60 and logs `telegram_poll_recovered`, and messages are retried, so one may rarely arrive twice.
 
 ### Setting it up
 
