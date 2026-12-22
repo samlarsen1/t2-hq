@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import httpx2
+import pytest
 from pydantic import SecretStr
 from pydantic_ai.messages import (
     ModelMessage,
@@ -14,13 +16,15 @@ from pydantic_ai.messages import (
     ToolCallPart,
     ToolReturnPart,
 )
+from pydantic_ai.models import Model
 from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from t2hq.agent import INSTRUCTIONS, Deps, build_agent
+from t2hq.cli import _asker
 from t2hq.config import Settings
 from t2hq.droids import Droids
-from t2hq.llm import build_model
+from t2hq.llm import GEMINI_RETRY, build_model
 from t2hq.pacing import PacedModel
 
 
@@ -82,12 +86,65 @@ async def test_large_results_are_clipped(droids: Droids, apps: Path) -> None:
     assert returned[0].endswith("(truncated)") and len(returned[0]) < 7000
 
 
+def settings(**values: Any) -> Settings:
+    return Settings(google_api_key=SecretStr("k"), _env_file=None, **values)  # type: ignore[call-arg]
+
+
+def names(model: Model) -> list[str]:
+    return [m.model_name for m in model.models] if isinstance(model, FallbackModel) else []
+
+
 def test_model_toggle() -> None:
-    gemini = build_model(Settings(google_api_key=SecretStr("k"), _env_file=None))  # type: ignore[call-arg]
-    assert isinstance(gemini, PacedModel)
-    fallback = build_model(
-        Settings(google_api_key=SecretStr("k"), ollama_fallback=True, _env_file=None)  # type: ignore[call-arg]
+    assert isinstance(build_model(settings(gemini_model="gemini-a")), PacedModel)
+    listed = build_model(settings(gemini_model=" gemini-a, gemini-b ,"))
+    assert names(listed) == ["gemini-a", "gemini-b"]
+    with_ollama = build_model(
+        settings(gemini_model="gemini-a", ollama_fallback=True, ollama_model="local")
     )
-    assert isinstance(fallback, FallbackModel)
-    local = build_model(Settings(model_provider="ollama", _env_file=None))  # type: ignore[call-arg]
+    assert names(with_ollama) == ["gemini-a", "local"]
+    local = build_model(settings(model_provider="ollama"))
     assert not isinstance(local, PacedModel | FallbackModel)
+    with pytest.raises(ValueError, match="at least one model"):
+        settings(gemini_model=" , ")
+
+
+@pytest.fixture
+def gemini(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Stand in for the Gemini API: a model answers unless it's in ``down``."""
+    api: dict[str, Any] = {"down": set(), "calls": [], "timeouts": set()}
+
+    async def send(self: httpx2.AsyncClient, request: httpx2.Request, **_: Any) -> httpx2.Response:
+        name = request.url.path.rsplit("/", 1)[-1].split(":")[0]
+        api["calls"].append(name)
+        api["timeouts"].add(request.extensions["timeout"]["read"])
+        if name in api["down"]:
+            error = {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}
+            return httpx2.Response(503, json={"error": error}, request=request)
+        content = {"role": "model", "parts": [{"text": f"from {name}"}]}
+        body = {"candidates": [{"content": content, "finishReason": "STOP"}], "modelVersion": name}
+        return httpx2.Response(200, json=body, request=request)
+
+    monkeypatch.setattr(httpx2.AsyncClient, "send", send)
+    monkeypatch.setattr(GEMINI_RETRY, "initial_delay", 0.01)
+    monkeypatch.setattr(GEMINI_RETRY, "max_delay", 0.01)
+    return api
+
+
+async def test_an_overloaded_model_hands_over_at_once(
+    droids: Droids, gemini: dict[str, Any]
+) -> None:
+    gemini["down"] = {"gemini-a"}
+    ask = _asker(settings(gemini_model="gemini-a,gemini-b"), droids)
+    assert await ask("hello", []) == "from gemini-b"
+    assert gemini["calls"] == ["gemini-a", "gemini-b"]
+    assert gemini["timeouts"] == {30}
+
+
+async def test_when_every_model_fails_the_operator_is_told(
+    droids: Droids, gemini: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    gemini["down"] = {"gemini-a", "gemini-b"}
+    ask = _asker(settings(gemini_model="gemini-a,gemini-b"), droids)
+    assert "every model failed" in await ask("hello", [])
+    assert gemini["calls"] == ["gemini-a"] + ["gemini-b"] * 3
+    assert "gemini-a" in caplog.text and "gemini-b" in caplog.text and "503" in caplog.text
