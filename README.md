@@ -28,6 +28,7 @@ for repo in t2-hq t2-d2 t2-k2 t2-bb8 t2-3po t2-r2 t2-core; do git clone "git@git
 - [ARCHITECTURE.md](ARCHITECTURE.md): diagrams of how the pieces fit together.
 - [PLAN.md](PLAN.md): the design, the work to get there in order, and the decisions made so far.
 - [CONTRACT.md](CONTRACT.md): what every droid does at the edges: run reports, exit codes, locks.
+- [docs/decisions](docs/decisions/README.md): decisions between options, one file each.
 
 ## Tools
 
@@ -43,6 +44,17 @@ bin/t2-contract check                # every droid's t2contract.py matches contr
 ```
 
 Run `bin/t2-deploy` with no arguments for the full usage.
+
+## Backlog
+
+Ideas for any T2 repository are issues in this one, written with the **Idea** issue form. Labels carry
+each one from `idea` to `accepted`, `building` and `in-review`; the merged pull request closes it. Only
+the operator adds `accepted`. The repository is public, so issues hold no account values.
+
+```bash
+bin/t2-labels            # the labels, from .github/labels.json
+bin/t2-labels apply      # create or update them on GitHub
+```
 
 ## The orchestrator
 

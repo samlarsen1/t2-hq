@@ -670,7 +670,8 @@ the deployed service before step 2.
     justified by the backtest before it's turned on.
 12. **Software factory** (Part 10), one step at a time:
     1. Fix Telegram polling and the nested clone path under `var/repos`.
-    2. Backlog: issue form, labels, project; the known follow-ups filed as issues.
+    2. Backlog: issue form, labels, project; the known follow-ups filed as issues. *(form, labels
+       and decision records in review; project and issues to do)*
     3. Agent GitHub identity, branch protection, code owners, automated code review.
     4. `t2-3po` reviews and proposals as draft pull requests, with the rule changes above.
     5. Telegram message for each pull request ready for review.

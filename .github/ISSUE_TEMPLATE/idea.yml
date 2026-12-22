@@ -1,0 +1,43 @@
+name: Idea
+description: Something T2 could do better, with evidence and options
+labels: [idea]
+body:
+  - type: markdown
+    attributes:
+      value: This repository is public. Leave out account values, holdings, keys and host details.
+  - type: textarea
+    id: problem
+    attributes: {label: Problem, description: What is wrong or missing, and who it affects}
+    validations: {required: true}
+  - type: textarea
+    id: evidence
+    attributes: {label: Evidence, description: "Run reports, failures or measurements, without account values"}
+    validations: {required: true}
+  - type: textarea
+    id: options
+    attributes: {label: Options, description: Each option with its trade-offs, including doing nothing}
+    validations: {required: true}
+  - type: textarea
+    id: recommendation
+    attributes: {label: Recommendation, description: Which option, and why}
+    validations: {required: true}
+  - type: dropdown
+    id: repos
+    attributes:
+      label: Repositories touched
+      multiple: true
+      options: [t2-hq, t2-d2, t2-k2, t2-bb8, t2-3po, t2-r2, t2-core]
+    validations: {required: true}
+  - type: dropdown
+    id: size
+    attributes:
+      label: Size
+      options: [Small (one pull request), Medium (a few pull requests), Large (needs splitting)]
+    validations: {required: true}
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Risk
+      description: Choose trading for anything that touches order code or stocks.yaml, and add the risk:trading label
+      options: [Low, Normal, Trading]
+    validations: {required: true}

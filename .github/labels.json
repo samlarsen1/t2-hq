@@ -1,0 +1,15 @@
+[
+  {"name": "idea", "color": "c5def5", "description": "Proposed; waiting for the operator"},
+  {"name": "accepted", "color": "0e8a16", "description": "The operator wants this built"},
+  {"name": "building", "color": "fbca04", "description": "A pull request is being written"},
+  {"name": "in-review", "color": "5319e7", "description": "A pull request is ready for the operator"},
+  {"name": "risk:trading", "color": "b60205", "description": "Touches order code or stocks.yaml"},
+  {"name": "factory:paused", "color": "000000", "description": "Stops every factory agent while an open issue has it"},
+  {"name": "repo:t2-hq", "color": "ededed", "description": "Touches t2-hq"},
+  {"name": "repo:t2-d2", "color": "ededed", "description": "Touches t2-d2"},
+  {"name": "repo:t2-k2", "color": "ededed", "description": "Touches t2-k2"},
+  {"name": "repo:t2-bb8", "color": "ededed", "description": "Touches t2-bb8"},
+  {"name": "repo:t2-3po", "color": "ededed", "description": "Touches t2-3po"},
+  {"name": "repo:t2-r2", "color": "ededed", "description": "Touches t2-r2"},
+  {"name": "repo:t2-core", "color": "ededed", "description": "Touches t2-core"}
+]

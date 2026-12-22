@@ -24,6 +24,6 @@ jobs:
       - name: Tests (orchestrator and contract module)
         run: uv run pytest -q
       - name: Shell syntax
-        run: bash -n bin/t2-deploy && bash -n bin/t2-contract
+        run: bash -n bin/t2-deploy && bash -n bin/t2-contract && bash -n bin/t2-labels
       - name: Run report schema is valid JSON
         run: python3 -m json.tool contract/run-report.schema.json > /dev/null

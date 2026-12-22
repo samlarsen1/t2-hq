@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# t2-labels: create or update the backlog labels on the t2-hq repository.
+#
+#   t2-labels          print what would be set
+#   t2-labels apply    set them with gh; labels not in .github/labels.json are left alone
+set -euo pipefail
+
+HQ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GH="${GH_PATH:-gh}"
+mode="${1:-show}"
+[[ $# -le 1 && ("$mode" == show || "$mode" == apply) ]] || { sed -n '2,5p' "$0" | cut -c3-; exit 2; }
+
+labels="$(python3 -c '
+import json, sys
+for label in json.load(open(sys.argv[1])):
+    print(label["name"], label["color"], label["description"], sep="\t")
+' "$HQ/.github/labels.json")"
+
+cd "$HQ"
+while IFS=$'\t' read -r name color description; do
+  echo "$name: $description"
+  if [[ "$mode" == apply ]]; then
+    "$GH" label create "$name" --color "$color" --description "$description" --force </dev/null
+  fi
+done <<<"$labels"
