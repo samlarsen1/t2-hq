@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import time
 from pathlib import Path
 
 import pytest
 
-from t2hq.droids import FORBIDDEN_ARGS, DroidError, Droids
+from t2hq.droids import FORBIDDEN_ARGS, DroidError, Droids, run_process
 
 
 async def test_status_reports_versions_last_runs_and_t2_timers_only(droids: Droids) -> None:
@@ -117,3 +120,22 @@ def test_advice_files(droids: Droids, apps: Path) -> None:
     path.write_text(json.dumps({"suggestions": []}))
     assert droids.advice_files() == [path]
     assert droids.read_advice(path) == {"suggestions": []}
+
+
+async def test_a_timeout_stops_everything_the_command_started(tmp_path: Path) -> None:
+    """As when git times out while the ssh it started waits for a dead connection."""
+    script = "sleep 20 & echo $! > child; wait"
+    started = time.monotonic()
+    with pytest.raises(DroidError, match="sh timed out"):
+        await run_process(["sh", "-c", script], tmp_path, dict(os.environ), 0.5)
+    assert time.monotonic() - started < 5
+    child = Path("/proc") / (tmp_path / "child").read_text().strip() / "stat"
+    for _ in range(50):  # until init has collected it
+        try:
+            state = child.read_text().rsplit(")", 1)[1].split()[0]
+        except (FileNotFoundError, ProcessLookupError):
+            return
+        if state == "Z":
+            return
+        await asyncio.sleep(0.05)
+    pytest.fail("the command's child is still running")
