@@ -8,11 +8,13 @@ off for the droid, and report into this app's own directory rather than the droi
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 from collections.abc import Awaitable, Callable, Sequence
@@ -67,7 +69,11 @@ class ProcessResult:
 async def run_process(
     argv: Sequence[str], cwd: Path, env: dict[str, str], timeout: float
 ) -> ProcessResult:
-    """Run a command without a shell, with a timeout."""
+    """Run a command without a shell, with a timeout.
+
+    A timeout stops everything the command started too. Git's ssh, for example, would otherwise keep
+    the output pipes open, and waiting for the command to end would never return.
+    """
     process = await asyncio.create_subprocess_exec(
         *argv,
         cwd=cwd,
@@ -75,11 +81,13 @@ async def run_process(
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,  # its own process group, for killpg
     )
     try:
         out, err = await asyncio.wait_for(process.communicate(), timeout)
     except TimeoutError:
-        process.kill()
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
         await process.wait()
         raise DroidError(f"{argv[0]} timed out after {timeout:.0f}s") from None
     return ProcessResult(
