@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily: T2-HQ Finder
+
+[Timer]
+# After every session of the day before, and before t2-3po's review uses the same model quota.
+OnCalendar=*-*-* 06:15 Europe/London
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

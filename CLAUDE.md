@@ -35,8 +35,12 @@ directory:
   `factory:paused`), and never give the agent a tool that releases or deploys.
 - **`policy.py` decides what the factory does alone.** Categories 3 to 5 always wait for the operator's
   merge; never add a setting that changes that. A new module that guards something goes in its
-  `_GUARDED` list. The Builder (`builder.py`) builds only issues the operator wrote, merges only the
-  exact commit it pushed, and never writes code in the repositories that trade.
+  `_GUARDED` list. The Builder (`builder.py`) builds only issues from the operator's login (their own,
+  and the Finder's), merges only the exact commit it pushed, and never writes code in the
+  repositories that trade.
+- **Nothing private reaches a public issue.** The Finder (`finder.py`) posts only text that passes
+  `Private.refusal`, and code picks the labels. Never loosen a check to get an issue through, never
+  give its model a tool, and never log what it read or wrote.
 - **The Builder's model gets no shell, and repository code runs only in `sandbox.py`.** Never give
   Claude Code a tool beyond files in one directory, or the sandbox a login or the home directory.
 - **Never log or raise the Telegram token.** It is in every Bot API URL, so `telegram.py` errors

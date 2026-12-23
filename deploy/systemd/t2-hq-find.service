@@ -1,0 +1,13 @@
+# Installed by bin/t2-deploy, which replaces @APP_DIR@ with the deployed app directory.
+[Unit]
+Description=T2-HQ Finder: look for bugs in the apps and file issues
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@APP_DIR@
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=@APP_DIR@/.venv/bin/t2-hq find
+TimeoutStartSec=30min
+Nice=10

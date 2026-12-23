@@ -80,6 +80,7 @@ _GUARDED = (
     "src/t2hq/config.py",
     "src/t2hq/configedit.py",
     "src/t2hq/droids.py",
+    "src/t2hq/finder.py",
     "src/t2hq/policy.py",
     "src/t2hq/prs.py",
     "src/t2hq/pulls.py",

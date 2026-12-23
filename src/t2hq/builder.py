@@ -12,8 +12,9 @@ Three walls keep a build contained:
 - This module does the git and GitHub work, on the exact files that were checked. The git directory
   is kept outside the directory Claude writes to, so no hook or git setting can be planted in it.
 
-Only issues the operator wrote are built. The repositories are public: comments, and issues by
-anyone else, never reach the model.
+Only issues from the operator's login are built: the operator's own, and those ``finder`` files
+after checking their text. The repositories are public: comments, and issues by anyone else, never
+reach the model.
 """
 
 from __future__ import annotations
