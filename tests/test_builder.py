@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import shutil
 import subprocess
 from collections.abc import Callable, Sequence
@@ -424,7 +425,9 @@ def test_the_sandbox_hides_the_home_directory(tmp_path: Path) -> None:
     work = tmp_path / "work"
     work.mkdir()
     (tmp_path / "cache").mkdir()
-    script = f"touch made; ls {Path.home()} {tmp_path} /run/user; env; ls -A /run"
+    # Not $HOME: the Builder runs these tests in a sandbox where that is /tmp, which always exists.
+    home = pwd.getpwuid(os.getuid()).pw_dir
+    script = f"touch made; ls {home} {tmp_path} /run/user; env; ls -A /run"
     argv = Sandbox(tmp_path / "cache").argv(work, script)
     env = {**os.environ, "GH_TOKEN": "secret"}
     result = subprocess.run(argv, env=env, capture_output=True, text=True)

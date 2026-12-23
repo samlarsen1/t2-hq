@@ -99,7 +99,10 @@ sequenceDiagram
 ```mermaid
 flowchart LR
     audit["daily audit of<br/>locked dependencies"] -->|"category 1"| check
-    issue["t2-hq issue<br/>written by the operator"] -->|"category 2, or 3 once accepted"| claude
+    logs["logs, run reports,<br/>notes in the code"] -->|"daily: Finder"| safe["code checks the text<br/>nothing private"]
+    safe -->|"at most 3 a day"| issue
+    safe -->|"fails"| told["Telegram"]
+    issue["t2-hq issue<br/>by the operator or the Finder"] -->|"category 2, or 3 once accepted"| claude
     claude["Claude Code<br/>edits files, no shell"] --> check["checks in a sandbox<br/>no logins, no home"]
     check -->|"fails: up to 3 rounds"| claude
     check --> pr["pull request"]
@@ -121,7 +124,7 @@ label. The reasoning is in [docs/decisions/001](docs/decisions/001-change-catego
 | `t2-bb8` | instrument metadata, at most one harvest per 20 hours | its data folder (local only, not in git) | none | weekly |
 | `t2-3po` | GET only | its reports and suggestions | Gemini Flash (free tier) or Ollama | daily review of 2 stocks; weekly advice |
 | `t2-r2` | GET only (order history) | its ledger (`var/ledger.db`) | none | daily |
-| `t2-hq` | none | pull requests, Telegram, its own state; its deploy runner writes release tags and the deployed apps; its Builder pushes branches and merges only what `policy.py` allows | Gemini Flash or Ollama; Claude Code for the Builder | always on |
+| `t2-hq` | none | pull requests, Telegram, its own state; its deploy runner writes release tags and the deployed apps; its Builder pushes branches and merges only what `policy.py` allows; its Finder files issues | Gemini Flash or Ollama; Claude Code for the Builder | always on |
 
 ## Where things live
 

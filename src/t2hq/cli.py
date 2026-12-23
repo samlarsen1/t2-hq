@@ -17,6 +17,7 @@ from .builder import Builder
 from .config import Settings
 from .digest import advice_messages
 from .droids import Droids
+from .finder import Finder
 from .llm import build_model, describe_error
 from .prs import PullRequestError, PullRequests
 from .pulls import Pulls
@@ -138,6 +139,21 @@ async def _build(settings: Settings) -> int:
     return EXIT_OK if await builder.run_once() else EXIT_FAILED
 
 
+async def _find(settings: Settings) -> int:
+    if not settings.finder_daily:
+        logger.info("finder_off")
+        return EXIT_OK
+    droids = _droids(settings)
+    try:
+        model = build_model(settings)
+    except ValueError as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        return EXIT_CONFIG
+    pulls = Pulls(droids, _token(settings), settings.gh_path)
+    finder = Finder(droids, pulls, model, settings.state_dir, daily=settings.finder_daily)
+    return EXIT_OK if await finder.run_once() else EXIT_FAILED
+
+
 async def _status(settings: Settings) -> int:
     print(format_status(await _droids(settings).status()))
     return EXIT_OK
@@ -186,6 +202,9 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser(
         "build", help="Patch dependencies and build the next backlog issue once (run by a timer)"
     )
+    commands.add_parser(
+        "find", help="Look for bugs in the apps and file issues once (run by a timer)"
+    )
     open_pr = commands.add_parser(
         "open-pr", help="Make a t2-3po suggestion's change in a pull request on the droid's repo"
     )
@@ -209,6 +228,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_auto_deploy(settings))
     if args.command == "build":
         return asyncio.run(_build(settings))
+    if args.command == "find":
+        return asyncio.run(_find(settings))
     if args.command == "ask":
         return asyncio.run(_ask(settings, args.question))
     if args.command == "open-pr":

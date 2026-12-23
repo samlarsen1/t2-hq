@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     # And in which repositories. Not the ones that place orders, unless they are added here.
     auto_merge_repos: str = "t2-hq,t2-bb8,t2-3po,t2-r2,t2-core"
 
+    # The Finder (`t2-hq find`): how many issues it may file a day. 0 turns it off.
+    finder_daily: int = Field(default=3, ge=0, le=3)
+
     log_level: str = "INFO"
 
     @field_validator("gemini_model")

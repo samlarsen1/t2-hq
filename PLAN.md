@@ -582,6 +582,11 @@ weekly ──▶ [Ideator] ──issues (label: idea)──▶ backlog: t2-hq is
    runs, ledger performance and `t2-3po` findings, as sanitised markdown, so the cloud agent never
    reads the host. Files at most three `idea` issues with evidence and options. The operator
    accepts one by labelling it `accepted`.
+
+   **Finder** *(in review)*. The daily counterpart on the host, for bugs and small gaps: it reads the
+   journals, run reports and unfinished-work notes, and files at most three issues a day. Small ones
+   are category 2, so the Builder starts them; bigger ones, and all in `t2-d2` and `t2-k2`, are ideas.
+   Code checks each text before it is public, and sends what fails to Telegram instead.
 3. **Builder** *(in review: `t2-hq` 0.7.0)*. A timer on the host. Daily, it upgrades vulnerable
    dependencies without a model (category 1). It builds category 2 issues on their label and category 3
    once `accepted`: Claude Code edits files with no shell, the repo's checks run in a sandbox, and
@@ -683,6 +688,7 @@ the deployed service before step 2.
     6. Builder, with a category for each kind of change. *(in review: `t2-hq` 0.7.0)*
     7. Weekly Ideator with the host digest.
     8. Deploy runner with its guards. *(in review: `t2-hq` 0.6.0)*
+    9. Daily Finder for bugs and small gaps. *(in review)*
 
 ### Rolling out step 2
 

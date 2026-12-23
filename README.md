@@ -177,7 +177,7 @@ It can't name 3, 4 or 5. An accepted issue without a category counts as 3.
 
 - **Finding work:** once a day it checks every repository's locked dependencies for known
   vulnerabilities and opens an upgrade. No model is involved. Everything else comes from open t2-hq
-  issues that you wrote, oldest first, with one `repo:` label. At most `BUILDER_DAILY` a day.
+  issues that you or the Finder wrote, oldest first, with one `repo:` label. At most `BUILDER_DAILY` a day.
 - **A label is only a claim.** What a pull request really changes can raise its category. Even with
   `AUTO_MERGE` on, it waits for you if it touches guarded files (workflows, deploy units, Trading212
   clients, the factory's own rules), adds a dependency, rewrites existing tests or is over 300 lines.
@@ -194,6 +194,34 @@ builds count towards your Claude usage limits. Run `bin/t2-labels apply` once to
 
 ```bash
 journalctl --user -u t2-hq-build.service       # what it did
+```
+
+### The Finder
+
+Every morning `t2-hq-find.timer` runs `t2-hq find`. It looks for bugs in the apps' journals and run
+reports, and for unfinished work noted in their code, and files at most three issues a day here
+(`FINDER_DAILY`; 0 turns it off). It uses the same model settings as the assistant, but its model has
+no tools.
+
+| What it found | Labels | What happens |
+|---|---|---|
+| A small bug or improvement | `cat:2-improvement` | the Builder picks it up on its own |
+| Anything bigger, or in `t2-d2` or `t2-k2` | `idea`, `cat:3-feature` | it waits for you |
+
+- **The issues are public, so code checks the text first.** It must be plain prose: no digits or
+  symbols, nothing that looks like a stock, key, path, host or error name, no known stock or company
+  name, and no four words in a row that are also in the logs, run reports or advice it read. If an
+  issue fails, it isn't posted and the bot tells you instead. Some harmless ones will fail.
+- **What the model sees** is masked too: figures, stocks, paths and long identifiers are taken out.
+- **No repeats:** a problem with an open issue, or one you closed as not planned, isn't filed again.
+  Closing an issue as completed means it was fixed, so it can come back if the problem does.
+- **Ignored:** connection failures seen once or twice that recovered.
+- **To pause it,** put `factory:paused` on any open t2-hq issue.
+
+Issues are filed with your `gh` login, or `GITHUB_TOKEN`, which then also needs issues write access.
+
+```bash
+journalctl --user -u t2-hq-find.service        # what it did
 ```
 
 ### Without Telegram

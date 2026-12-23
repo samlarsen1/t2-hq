@@ -1,7 +1,7 @@
 """Pull requests that are ready for the operator to review, read from GitHub with ``gh``.
 
 The checks here only read. ``gh_cmd`` is for ``builder``, which opens pull requests and merges the
-ones ``policy`` lets it.
+ones ``policy`` lets it, and for ``finder``, which files issues.
 """
 
 from __future__ import annotations
@@ -93,7 +93,7 @@ class Pulls:
         return result.stdout
 
     async def gh_cmd(self, *args: str, timeout: float = 120) -> str:
-        """Run ``gh`` for the Builder, the one caller that also writes."""
+        """Run ``gh`` for the Builder and the Finder, the callers that also write."""
         return await self._cmd([self.gh, *args], timeout)
 
     @property
