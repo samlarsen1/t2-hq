@@ -269,9 +269,38 @@ class Orchestrator:
                 text = str(json.loads(path.read_text(encoding="utf-8"))["text"])
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 logger.warning("deploy_result_unreadable name=%s error=%s", path.name, exc)
+                self.store.mark_seen("deploy", path.name)
             else:
-                await self.bot.send(self.chat_id, text)
-            self.store.mark_seen("deploy", path.name)
+                await self._notify("deploy", path.name, [(text, None)])
+
+    async def _notify(
+        self, kind: str, key: str, messages: list[tuple[str, Buttons | None]]
+    ) -> None:
+        """Send a group of messages, then mark it seen.
+
+        A temporary failure is raised, and the next pass continues after the last message that
+        was handled. A message Telegram refuses for good is replaced by a short note. If the note
+        fails too, nothing can be delivered at all (a blocked bot, say), so the message is kept.
+        """
+        progress = f"notified:{kind}:{key}"
+        done = int(self.store.get(progress) or 0)
+        for number, (text, buttons) in enumerate(messages[done:], start=done + 1):
+            try:
+                await self.bot.send(self.chat_id, text, buttons)
+            except TelegramError as exc:
+                if exc.temporary:
+                    raise
+                note = f"⚠️ One {kind} message couldn't be delivered: Telegram refused it."
+                await self.bot.send(self.chat_id, note)
+                logger.error(
+                    "telegram_message_refused kind=%s key=%s number=%d error=%s",
+                    kind,
+                    key,
+                    number,
+                    exc,
+                )
+            self.store.set(progress, str(number))
+        self.store.mark_seen(kind, key)
 
     async def watch_once(self) -> None:
         await self.deploys_once()
@@ -281,9 +310,7 @@ class Orchestrator:
             run = self.droids.read_advice(path)
             if run is None:
                 continue  # still being written; try again next time
-            for text, buttons in advice_messages(run):
-                await self.bot.send(self.chat_id, text, buttons)
-            self.store.mark_seen("advice", path.name)
+            await self._notify("advice", path.name, advice_messages(run))
         for name in DROIDS:
             for path in self.droids.report_paths(name):
                 key = f"{name}/{path.name}"
@@ -293,11 +320,12 @@ class Orchestrator:
                     report = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     continue
-                for text in review_messages(report):
-                    await self.bot.send(self.chat_id, text)
+                messages: list[tuple[str, Buttons | None]] = [
+                    (text, None) for text in review_messages(report)
+                ]
                 if report.get("status") in FAILED:
-                    await self.bot.send(self.chat_id, failure_alert(report))
-                self.store.mark_seen("report", key)
+                    messages.append((failure_alert(report), None))
+                await self._notify("report", key, messages)
 
     async def watch_loop(self) -> None:
         while True:
