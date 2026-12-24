@@ -168,6 +168,82 @@ async def test_watch_sends_new_advice_once_and_alerts_on_failures(
     assert len(texts) == 3
 
 
+class FailingBot(FakeBot):
+    """Raises ``error`` instead of sending any message that contains ``match``."""
+
+    def __init__(self, match: str, error: TelegramError) -> None:
+        super().__init__()
+        self.match = match
+        self.error: TelegramError | None = error
+
+    async def send(self, chat_id: int, text: str, buttons: Buttons | None = None) -> int:
+        if self.error is not None and self.match in text:
+            raise self.error
+        return await super().send(chat_id, text, buttons)
+
+
+def _add_advice_and_a_failed_run(apps: Path) -> None:
+    (apps / "t2-3po/var/suggestions/2026-11-22_advice.json").write_text(json.dumps(ADVICE))
+    (apps / "t2-d2/var/runs/20261116T083000Z-session-eu-morning.json").write_text(
+        report("t2-d2", "16", "failed", "boom")
+    )
+
+
+async def test_a_refused_message_does_not_block_the_rest(
+    setup: tuple[Orchestrator, FakeBot, list[str]], apps: Path
+) -> None:
+    orchestrator = setup[0]
+    orchestrator.seed_watch()
+    _add_advice_and_a_failed_run(apps)
+    bot = FailingBot("T2-3PO strategy advice", TelegramError("sendMessage: Bad Request"))
+    orchestrator.bot = bot
+    await orchestrator.watch_once()
+    await orchestrator.watch_once()
+
+    note, suggestion, alert = (message for message, _ in bot.sent)
+    assert note == "⚠️ One advice message couldn't be delivered: Telegram refused it."
+    assert suggestion.startswith("1. Move TSLA")
+    assert alert.startswith("⚠️ t2-d2 session eu_morning: failed")
+
+
+async def test_a_dropped_connection_continues_after_the_last_delivered_message(
+    setup: tuple[Orchestrator, FakeBot, list[str]], apps: Path
+) -> None:
+    orchestrator = setup[0]
+    orchestrator.seed_watch()
+    _add_advice_and_a_failed_run(apps)
+    bot = FailingBot("1. Move TSLA", TelegramError("sendMessage: ReadError", temporary=True))
+    orchestrator.bot = bot
+    with pytest.raises(TelegramError):
+        await orchestrator.watch_once()
+    assert [message[:22] for message, _ in bot.sent] == ["T2-3PO strategy advice"]
+
+    bot.error = None
+    bot.sent.clear()
+    await orchestrator.watch_once()
+    await orchestrator.watch_once()
+    suggestion, alert = (message for message, _ in bot.sent)
+    assert suggestion.startswith("1. Move TSLA")
+    assert alert.startswith("⚠️ t2-d2 session eu_morning: failed")
+
+
+async def test_messages_are_kept_while_nothing_can_be_delivered(
+    setup: tuple[Orchestrator, FakeBot, list[str]], apps: Path
+) -> None:
+    """A blocked bot has its note refused too, so nothing is marked as handled."""
+    orchestrator = setup[0]
+    orchestrator.seed_watch()
+    _add_advice_and_a_failed_run(apps)
+    bot = FailingBot("", TelegramError("sendMessage: Forbidden: bot was blocked by the user"))
+    orchestrator.bot = bot
+    with pytest.raises(TelegramError):
+        await orchestrator.watch_once()
+
+    bot.error = None
+    await orchestrator.watch_once()
+    assert len(bot.sent) == 3
+
+
 def _review(dry_run: bool = False, status: str = "ok") -> dict[str, Any]:
     summary = "\n".join(
         [
