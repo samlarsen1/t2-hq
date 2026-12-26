@@ -465,19 +465,27 @@ class Finder:
         return found, private
 
     async def _issues(self, owner: str) -> list[Known]:
-        fields = "number,title,author,labels,state,stateReason,closedAt"
-        argv = ["issue", "list", "-R", f"{owner}/t2-hq", "--state", "all", "--limit", "1000"]
+        """The whole backlog, open and closed.
+
+        From the REST API, because older versions of ``gh issue list`` can't say why one was closed.
+        """
+        path = f"repos/{owner}/t2-hq/issues?state=all&per_page=100"
+        # One issue per line, because versions of gh differ in how they join the pages.
+        out = await self.pulls.gh_cmd("api", "--paginate", path, "--jq", ".[]")
         try:
+            # Not splitlines(), which also splits at characters that a title can hold.
+            items = [json.loads(line) for line in out.split("\n") if line.strip()]
             return [
                 Known(
                     int(item["number"]),
                     " ".join(str(item["title"]).split())[:200],
-                    str(item["author"]["login"]),
+                    str(item["user"]["login"]) if item["user"] else "",  # a deleted account
                     frozenset(str(label["name"]) for label in item["labels"]),
-                    item["state"] == "CLOSED" and item["stateReason"] == "COMPLETED",
-                    datetime.fromisoformat(item["closedAt"]) if item["closedAt"] else None,
+                    item["state"] == "closed" and item["state_reason"] == "completed",
+                    datetime.fromisoformat(item["closed_at"]) if item["closed_at"] else None,
                 )
-                for item in json.loads(await self.pulls.gh_cmd(*argv, "--json", fields))
+                for item in items
+                if "pull_request" not in item  # the API lists these as issues too
             ]
         except (ValueError, KeyError, TypeError) as exc:
             raise PullsError(f"unexpected gh output ({type(exc).__name__})") from None

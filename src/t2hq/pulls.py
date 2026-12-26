@@ -66,6 +66,16 @@ def ready_message(pull: ReadyPull) -> str:
     )
 
 
+def error_line(stderr: str) -> str:
+    """The line that says what went wrong: the first, as ``gh`` can list fields or usage after it.
+
+    Warnings come before the error, so they are only used if there is nothing else.
+    """
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    errors = [line for line in lines if not line.lower().startswith("warning:")]
+    return next(iter(errors or lines), "")
+
+
 class Pulls:
     def __init__(
         self,
@@ -88,8 +98,7 @@ class Pulls:
         except (DroidError, OSError) as exc:
             raise PullsError(f"{argv[0]}: {type(exc).__name__}") from None
         if result.returncode != 0:
-            detail = " ".join(result.stderr.strip().splitlines()[-1:])
-            raise PullsError(f"{argv[0]} failed: {detail[:300]}")
+            raise PullsError(f"{argv[0]} failed: {error_line(result.stderr)[:300]}")
         return result.stdout
 
     async def gh_cmd(self, *args: str, timeout: float = 120) -> str:

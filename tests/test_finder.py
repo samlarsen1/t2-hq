@@ -53,8 +53,13 @@ class FakePulls(Pulls):
         return self.paused
 
     async def gh_cmd(self, *args: str, timeout: float = 120) -> str:
-        if args[:2] == ("issue", "list"):
-            return json.dumps(self.issues)
+        if args[:2] == ("issue", "list") and any("stateReason" in arg for arg in args):
+            raise PullsError('gh failed: Unknown JSON field: "stateReason"')  # as older versions do
+        if args[0] == "api":
+            assert "repos/owner/t2-hq/issues?state=all&per_page=100" in args
+            assert args[-2:] == ("--jq", ".[]")
+            newest = self.issues[::-1] if "--paginate" in args else self.issues[::-1][:100]
+            return "".join(json.dumps(issue, ensure_ascii=False) + "\n" for issue in newest)
         assert args[:2] == ("issue", "create")
         if self.fail:
             raise PullsError("gh failed")
@@ -69,11 +74,11 @@ class FakePulls(Pulls):
             {
                 "number": number,
                 "title": title,
-                "author": {"login": author},
+                "user": {"login": author},
                 "labels": [{"name": name} for name in labels],
-                "state": "OPEN",
-                "stateReason": "",
-                "closedAt": None,
+                "state": "open",
+                "state_reason": None,
+                "closed_at": None,
             }
         )
         return number
@@ -81,9 +86,9 @@ class FakePulls(Pulls):
     def close(self, number: int, reason: str, days_ago: int = 0) -> None:
         closed = datetime.now(UTC) - timedelta(days=days_ago)
         self.issues[number - 1] |= {
-            "state": "CLOSED",
-            "stateReason": reason,
-            "closedAt": closed.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "state": "closed",
+            "state_reason": reason,
+            "closed_at": closed.strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
 
     def labels(self, number: int) -> set[str]:
@@ -227,12 +232,29 @@ async def test_a_problem_is_filed_once(setup: Setup) -> None:
 
     assert await setup.finder.run_once()
     assert await again() == 1 and len(setup.prompts) == 1  # open: the model isn't even asked
-    setup.pulls.close(1, "NOT_PLANNED", days_ago=30)
+    setup.pulls.close(1, "not_planned", days_ago=30)
     assert await again() == 1 and len(setup.prompts) == 1
-    setup.pulls.close(1, "COMPLETED")
+    setup.pulls.close(1, "completed")
     assert await again() == 1 and len(setup.prompts) == 1  # the fix may not be deployed yet
-    setup.pulls.close(1, "COMPLETED", days_ago=3)
+    setup.pulls.close(1, "completed", days_ago=3)
     assert await again() == 2
+
+
+async def test_pull_requests_are_not_issues(setup: Setup) -> None:
+    setup.pulls.add("Some entries go missing from the ledger")
+    setup.pulls.issues[0]["pull_request"] = {"merged_at": None}
+    assert await setup.finder.run_once()
+    assert len(setup.pulls.issues) == 2 and "Known issues:\nnone" in setup.prompts[0]
+
+
+async def test_every_page_of_issues_is_read(setup: Setup) -> None:
+    setup.pulls.add("Entries go missing from the ledger", ["repo:t2-r2"])
+    for _ in range(100):
+        setup.pulls.add("Something\x85else")  # splitlines() would break the line here
+    setup.pulls.issues[50]["user"] = None  # a deleted account
+    assert await setup.finder.run_once()
+    assert len(setup.pulls.issues) == 101  # the one on the second page is about it
+    assert setup.prompts[0].count("- Something else\n") == 99
 
 
 async def test_an_issue_the_operator_already_wrote(setup: Setup) -> None:
