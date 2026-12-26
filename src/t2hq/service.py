@@ -16,6 +16,7 @@ from .digest import (
     OPEN_PR,
     advice_messages,
     failure_alert,
+    holdings_messages,
     parse_callback,
     review_messages,
 )
@@ -321,7 +322,7 @@ class Orchestrator:
                 except (OSError, ValueError):
                     continue
                 messages: list[tuple[str, Buttons | None]] = [
-                    (text, None) for text in review_messages(report)
+                    (text, None) for text in [*review_messages(report), *holdings_messages(report)]
                 ]
                 if report.get("status") in FAILED:
                     messages.append((failure_alert(report), None))

@@ -210,6 +210,10 @@ with their source), the expected effect, the main risk, and a confidence level.
 - `t2-3po advise [--only d2|k2] [--no-portfolio] [--dry-run]` writes
   `var/suggestions/<date>_advice.json` and `reports/<date>_advice.md`. It runs weekly from
   `t2-3po-advise.timer`, Sunday 08:00, after the review.
+- `t2-3po holdings [--batch N] [--again] [--dry-run]` checks everything held against the thesis, once a
+  month. `t2-3po-holdings.timer` runs it at 10:00 on the first 14 days, five holdings at a time, and the
+  report and messages come when all are done. What fits and isn't traded becomes an `add_holding`
+  suggestion in `var/suggestions/`; what doesn't fit is proposed for sale, as advice only.
 - `t2-3po suggestions [--all]` lists suggestions; `t2-3po suggestions accept|reject <id> --note`
   records the operator's answer in `var/suggestions/decisions.json`. Ids are stable, so the same
   change suggested again keeps its id. `t2-hq` will call the same commands (Part 5).
