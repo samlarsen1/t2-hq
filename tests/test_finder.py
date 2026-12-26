@@ -117,6 +117,8 @@ class Setup:
         self.state = root / "state"
         self.pulls = FakePulls(droids)
         self.journals = {"t2r2*": [LOG]}
+        self.logged = datetime.now(UTC) - timedelta(hours=2)  # when every line was logged
+        self.deployed: dict[str, datetime] = {}
         self.notes: dict[str, str] = {}
         self.journal_exit = 0
         self.prompts: list[str] = []
@@ -140,12 +142,18 @@ class Setup:
     async def run(
         self, argv: Sequence[str], cwd: Path, env: dict[str, str], timeout: float
     ) -> ProcessResult:
+        if argv[0] == "git" and "reflog" in argv:
+            when = self.deployed.get(Path(argv[2]).name)
+            return ProcessResult(0, f"HEAD@{{{int(when.timestamp())}}}\n" if when else "", "")
         if argv[0] == "git":
             text = self.notes.get(Path(argv[2]).name, "")
             return ProcessResult(0 if text else 1, text, "")
         assert argv[0] == "journalctl"
         unit = next(arg for arg in argv if arg.startswith("--unit=")).removeprefix("--unit=")
+        since = next(arg for arg in argv if arg.startswith("--since=@"))
         lines = self.journals.get(unit)
+        if lines and int(since.removeprefix("--since=@")) > self.logged.timestamp():
+            lines = []
         if lines is None:
             return ProcessResult(1, "", "Failed to add filter for units: No data available")
         return ProcessResult(self.journal_exit, "\n".join(lines), "")
@@ -276,6 +284,42 @@ async def test_without_the_logs_nothing_is_filed(setup: Setup) -> None:
     setup.journal_exit = 1
     assert not await setup.finder.run_once()
     assert setup.prompts == [] and setup.pulls.issues == []
+
+
+async def test_problems_from_an_older_version_are_left_out(setup: Setup) -> None:
+    runs = setup.apps / "t2-r2/var/runs"
+    runs.mkdir(parents=True)
+    failed = {
+        "droid": "t2-r2",
+        "command": "ingest",
+        "status": "failed",
+        "summary": "the export was empty",
+        "finished_at": setup.logged.isoformat(),
+        "errors": [],
+    }
+    (runs / "20261226T060000Z-ingest.json").write_text(json.dumps(failed))
+    since = datetime.now(UTC) - timedelta(days=1)
+
+    setup.deployed = {"t2-r2": setup.logged - timedelta(hours=1)}
+    found, _ = await setup.finder.look(since, [])
+    assert {item.kind for item in found} == {"log", "run report"}
+
+    setup.deployed = {"t2-r2": setup.logged + timedelta(hours=1)}
+    found, private = await setup.finder.look(since, [])
+    assert found == []
+    # They still may not be repeated in public.
+    assert private.refusal("rows were left behind") and private.refusal("the export was empty")
+
+
+def test_failures_the_app_recovered_from_are_ignored() -> None:
+    private = Private([])
+    failed = "WARNING t2hq.service telegram_poll_failed error=getUpdates: ReadError"
+    recovered = "INFO t2hq.service telegram_poll_recovered failures=1"
+    other = "WARNING t2hq.service telegram_typing_failed error=ReadError"
+    assert log_problems([failed, failed, recovered] * 20, "t2-hq", private) == []
+    # Still failing at the end, and a failure of something else.
+    found = log_problems([failed, recovered, failed, other, recovered, failed], "t2-hq", private)
+    assert [(item.count, "poll" in item.text) for item in found] == [(1, False), (1, True)]
 
 
 async def test_unfinished_work_is_evidence(setup: Setup) -> None:

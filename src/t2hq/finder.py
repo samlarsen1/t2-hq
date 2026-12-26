@@ -65,6 +65,8 @@ CONNECTION = re.compile(
     r"connect|time(?:d )?out|unreachable|name resolution|network|HTTP 50[234]|RemoteProtocol",
     re.IGNORECASE,
 )
+# An app logs ``<what>_failed``, and ``<what>_recovered`` once it works again.
+_OUTCOME = re.compile(r"\b(\w+)_(failed|recovered)\b")
 NOTES = r"TODO|FIXME|NotImplementedError|[Nn]ot implemented|[Nn]ot yet|\(planned\)|\(next\)"
 
 _APP_NAMES = re.compile(
@@ -267,11 +269,26 @@ class Private:
         return None
 
 
+def _still_failing(lines: Iterable[str]) -> list[str]:
+    """The lines, oldest first, without the failures that the app later logged a recovery from."""
+    kept: list[str | None] = []
+    failures: dict[str, list[int]] = {}
+    for line in lines:
+        outcome = _OUTCOME.search(line)
+        if outcome and outcome[2] == "failed":
+            failures.setdefault(outcome[1], []).append(len(kept))
+        elif outcome:
+            for index in failures.pop(outcome[1], []):
+                kept[index] = None
+        kept.append(line)
+    return [line for line in kept if line is not None]
+
+
 def log_problems(lines: Iterable[str], app: str, private: Private) -> list[Evidence]:
     """The warnings and errors in an app's journal, alike ones counted together."""
     found: Counter[str] = Counter()
     connection: set[str] = set()
-    for line in lines:
+    for line in _still_failing(lines):
         if LOG_PROBLEM.search(line):
             text = private.mask(line)
             found[text] += 1
@@ -410,6 +427,16 @@ class Finder:
             raise FinderError(f"journalctl failed (exit {result.returncode})")
         return result.stdout.splitlines()
 
+    async def deployed_at(self, app: str) -> datetime | None:
+        """When the app's current version was checked out, or ``None`` if git can't say."""
+        path = str(self.droids.apps_dir.resolve() / app)
+        argv = ["git", "-C", path, "reflog", "-1", "--date=unix", "--format=%gd"]
+        result = await self._cmd(argv)
+        found = re.search(r"@\{(\d+)\}", result.stdout)
+        if result.returncode != 0 or found is None:
+            return None
+        return datetime.fromtimestamp(int(found[1]), UTC)
+
     def reports(self, app: str, since: datetime) -> list[dict[str, Any]]:
         """The app's run reports since then, newest first."""
         if app not in DROIDS:
@@ -465,8 +492,11 @@ class Finder:
         private = Private(texts, stocks, [*self.machine, *names])
         found: list[Evidence] = []
         for app in apps:
-            found += run_problems(reports[app], app, private)
-            found += log_problems(journals[app], app, private)
+            # An older version's problems may be fixed in this one. If not, they will show up again.
+            # They are only left out here: what may not be made public still comes from everything.
+            start = max(since, await self.deployed_at(app) or since)
+            found += run_problems(self.reports(app, start), app, private)
+            found += log_problems(await self.journal(app, start), app, private)
             try:
                 found += await self.notes(app)
             except FinderError as exc:
