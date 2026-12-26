@@ -3,10 +3,6 @@
 The T2 code is public. What you trade, when and why is not: it lives in four files in a private
 folder of your own, called `t2-config`. The files here are made-up examples of those four.
 
-> **Being introduced.** The files, their check and this guide are ready. The droids are moving over
-> one at a time ([#41](https://github.com/samlarsen1/t2-hq/issues/41)). `bin/t2-config check` lists the
-> ones that have; until a droid has, it still reads the configuration in its own repository.
-
 ## The four files
 
 ```
