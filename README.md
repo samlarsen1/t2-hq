@@ -42,6 +42,8 @@ bin/t2-deploy deploy t2-k2           # deploy the newest tag and install its sys
 bin/t2-deploy status                 # versions, last runs and timers
 bin/t2-deploy pending                # what is merged or released but not deployed yet
 bin/t2-deploy undeploy t2-k2         # remove the units; keeps .env and var/
+bin/t2-deploy config                 # check your private t2-config's merged main and make it live
+bin/t2-deploy units                  # write the units again, after changing T2_CONFIG_DIR in deploy.conf
 
 bin/t2-contract check                # every droid's t2contract.py matches contract/
 bin/t2-config check                  # every app's copy of the example configuration matches examples/
@@ -111,11 +113,13 @@ systemctl --user restart t2-hq.service     # after editing .env
 When you press 📝 Open PR, code (not the model) makes the change:
 
 1. It reads the stored suggestion from t2-3po's advice and works in its own clone of the droid's
-   repository under `var/repos/`, reset to the latest `main`. Your development checkouts are
+   repository, or of `t2-config` once `T2_CONFIG_DIR` is set, under `var/repos/`, reset to the latest `main`. Your development checkouts are
    never touched.
 2. It edits the YAML in place, changing only the lines involved, so comments and layout stay. It
    then parses the file before and after and refuses unless the only difference is the intended
    change, and unless the current value is still what the suggestion saw.
+   For `t2-config` it also runs `check-config`, and sends nothing unless GitHub says the repository is
+   private.
 3. It commits on `task/3po-<id>`, pushes, and opens the pull request with `gh`. The droid's CI
    runs on it. A second press links to the same pull request.
 4. The reply has a **🔀 Review and merge on GitHub** button that links to the pull request, and so
@@ -124,7 +128,7 @@ When you press 📝 Open PR, code (not the model) makes the change:
 To have the links open in the GitHub app on a phone, install and sign in to it. If Telegram opens
 them in its own browser instead, turn off the in-app browser in Telegram's settings.
 
-After you merge, release and deploy the droid as usual. The agent has no tool for this: only the
+After you merge, release and deploy the droid as usual; a change to `t2-config` goes live by itself. The agent has no tool for this: only the
 button, or `t2-hq open-pr <id>` on the command line, opens a pull request.
 
 `gh` must be signed in for the service's user (`gh auth status`), or set `GITHUB_TOKEN` in
@@ -153,6 +157,8 @@ tells you the result and the command to go back.
   version is left alone. A failed release is tried again when `main` changes.
 - **Your checkouts aren't touched:** it works in its own clones under `var/deploy-src/`.
 - **No version bump, no deploy.** An app that was never deployed is left to you.
+- **Your private configuration too:** once you have run `bin/t2-deploy config`, a merge to `t2-config`'s
+  `main` is checked and goes live the same way. If a check fails, the previous version stays.
 - **To pause it,** put the `factory:paused` label on any open t2-hq issue. If GitHub can't be asked, it
   does nothing. To turn it off, set `AUTO_DEPLOY=` (or list only some apps) in `.env`.
 

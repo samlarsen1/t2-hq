@@ -1,4 +1,7 @@
-"""Turn an accepted t2-3po suggestion into a pull request on the droid's repository.
+"""Turn an accepted t2-3po suggestion into a pull request on the private ``t2-config``.
+
+Until ``T2_CONFIG_DIR`` is set, it goes to the droid's own repository, whose files are then in use.
+Once it is, nothing is sent unless GitHub says that the repository is private.
 
 Code, not the model, writes the change (``configedit``). The work happens in this app's own
 clones under ``var/repos``, never in a development checkout. Only the operator starts it, by
@@ -10,13 +13,15 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from .configedit import Change, EditError, apply_change
 from .droids import DroidError, Droids, Runner, run_process
 from .policy import config_category
+from .t2config import FILES, STOCKS, STRATEGY, USUAL_NAME, ConfigFolder
+from .tradeconfig import APP_DIR, check_folder
 
 _SLUG = re.compile(r"github\.com[:/]+([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
 _DROIDS_WITH_CONFIG = frozenset({"t2-d2", "t2-k2"})
@@ -40,6 +45,16 @@ def repo_slug(remote_url: str) -> str:
     return match.group(1)
 
 
+def in_t2_config(droid: str, change: Change) -> Change:
+    """The change as t2-config has it: no ``config/`` folder, and a section for each droid."""
+    file, target = change.file.removeprefix("config/"), change.target
+    if file not in (STOCKS, STRATEGY):
+        raise PullRequestError(f"{change.file} isn't a file that a suggestion may change")
+    if file == STRATEGY and target.split(".")[0] not in ("buy", "sell"):
+        target = ("buy." if droid == "t2-d2" else "sell.") + target
+    return replace(change, file=file, target=target)
+
+
 def _title(change: Change) -> str:
     d = change.details
     if change.kind == "change_mode":
@@ -51,7 +66,7 @@ def _title(change: Change) -> str:
     return f"Change {change.target} from {change.current} to {change.proposed}"
 
 
-def _body(suggestion: dict[str, Any], change: Change) -> str:
+def _body(suggestion: dict[str, Any], change: Change, private: bool) -> str:
     evidence = "\n".join(f"- {item}" for item in suggestion.get("evidence") or [])
     category = config_category(change.file)
     return (
@@ -66,8 +81,12 @@ def _body(suggestion: dict[str, Any], change: Change) -> str:
         + f"**Expected effect:** {suggestion.get('expected_effect')}\n\n"
         f"**Risk:** {suggestion.get('risk')}\n\n"
         f"**Reviewer:** {suggestion.get('reviewer_note')}\n\n"
-        "The change takes effect after merging and redeploying: "
-        "`bin/t2-deploy release` and `bin/t2-deploy deploy` in t2-hq.\n"
+        + (
+            "After merging, it is checked and goes live by itself, away from the droids' runs.\n"
+            if private
+            else "The change takes effect after merging and redeploying: "
+            "`bin/t2-deploy release` and `bin/t2-deploy deploy` in t2-hq.\n"
+        )
     )
 
 
@@ -97,15 +116,23 @@ class PullRequests:
             env["GH_TOKEN"] = self.github_token
         return env
 
-    async def _cmd(self, argv: list[str], cwd: Path, timeout: float = 120) -> str:
+    async def _cmd(
+        self, argv: list[str], cwd: Path, timeout: float = 120, named: str | None = None
+    ) -> str:
         result = await self._run(argv, cwd, self._env(), timeout)
         if result.returncode != 0:
             detail = (result.stderr.strip() or result.stdout.strip()).splitlines()[-1:]
-            raise PullRequestError(f"{argv[0]} {argv[1]} failed: {' '.join(detail)[:300]}")
+            raise PullRequestError(f"{argv[0]} {named or argv[1]} failed: {' '.join(detail)[:300]}")
         return result.stdout.strip()
 
+    def _login(self) -> list[str]:
+        """Git options that use gh's login, which reading a private repository needs too."""
+        helper = f"credential.helper=!{self.gh} auth git-credential"
+        return ["-c", "credential.helper=", "-c", helper]
+
     async def _git(self, repo: Path, *args: str, timeout: float = 120) -> str:
-        return await self._cmd(["git", "-C", str(repo), *args], repo.parent, timeout)
+        argv = ["git", "-C", str(repo), *self._login(), *args]
+        return await self._cmd(argv, repo.parent, timeout, named=args[0])
 
     def find_suggestion(self, suggestion_id: str) -> dict[str, Any]:
         """The newest version of a suggestion, from t2-3po's advice runs."""
@@ -122,13 +149,19 @@ class PullRequests:
         self.repos_dir.mkdir(parents=True, exist_ok=True)
         url = self.git_url.format(slug=slug)
         if not (repo / ".git").is_dir():
-            await self._cmd(["git", "clone", "--quiet", url, str(repo)], self.repos_dir, 300)
+            argv = ["git", *self._login(), "clone", "--quiet", url, str(repo)]
+            await self._cmd(argv, self.repos_dir, 300, named="clone")
         await self._git(repo, "remote", "set-url", "origin", url)
         await self._git(repo, "fetch", "--quiet", "--prune", "origin")
-        await self._git(repo, "checkout", "--quiet", "-B", "main", "origin/main")
+        await self._git(repo, "checkout", "--quiet", "--force", "-B", "main", "origin/main")
         await self._git(repo, "reset", "--quiet", "--hard", "origin/main")
         await self._git(repo, "clean", "-fdq")
         return repo
+
+    async def _check_private(self, slug: str) -> None:
+        argv = [self.gh, "repo", "view", slug, "--json", "isPrivate", "--jq", ".isPrivate"]
+        if await self._cmd(argv, self.repos_dir) != "true":
+            raise PullRequestError(f"GitHub doesn't say that {slug} is private; nothing was sent")
 
     async def _existing(self, slug: str, branch: str) -> str | None:
         out = await self._cmd(
@@ -160,17 +193,26 @@ class PullRequests:
                 raise PullRequestError(f"{droid} has no configuration to change")
             try:
                 change = Change.from_suggestion(suggestion)
-                remote = await self._git(self.droids.app(droid), "remote", "get-url", "origin")
+                folder = self.droids.config_folder()
+                source = self.droids.app(droid) if folder is None else folder.path
+                remote = await self._git(source, "remote", "get-url", "origin")
             except (EditError, DroidError) as exc:
                 raise PullRequestError(str(exc)) from None
             slug = repo_slug(remote)
             branch = f"task/3po-{suggestion_id}"
             self.repos_dir.mkdir(parents=True, exist_ok=True)
+            if folder is not None:
+                change = in_t2_config(droid, change)
+                await self._check_private(slug)
+            elif change.file in FILES:
+                raise PullRequestError(
+                    "the suggestion is for t2-config, but T2_CONFIG_DIR isn't set"
+                )
             existing = await self._existing(slug, branch)
             if existing:
                 return PullRequest(existing, created=False)
 
-            repo = await self._prepare(droid, slug)
+            repo = await self._prepare(droid if folder is None else USUAL_NAME, slug)
             path = repo / change.file
             try:
                 edited = apply_change(change, path.read_text(encoding="utf-8"))
@@ -182,15 +224,15 @@ class PullRequests:
             title = _title(change)
             await self._git(repo, "checkout", "--quiet", "-B", branch)
             path.write_text(edited, encoding="utf-8")
+            if folder is not None:
+                problems = check_folder(ConfigFolder(repo, is_example=False), APP_DIR / "examples")
+                if problems:
+                    raise PullRequestError(f"it would make t2-config invalid: {problems[0]}")
             await self._git(repo, "add", change.file)
             message = f"{title}\n\nSuggested by t2-3po ({suggestion_id}); accepted via t2-hq."
             await self._git(repo, "commit", "--quiet", "-m", message)
             await self._git(
                 repo,
-                "-c",
-                "credential.helper=",
-                "-c",
-                f"credential.helper=!{self.gh} auth git-credential",
                 "push",
                 "--quiet",
                 "--force-with-lease",
@@ -212,7 +254,7 @@ class PullRequests:
                     "--title",
                     title,
                     "--body",
-                    _body(suggestion, change),
+                    _body(suggestion, change, private=folder is not None),
                 ],
                 repo,
             )

@@ -4,6 +4,9 @@
 #   t2-deploy check    <droid>          run the droid's tests in $T2_SRC
 #   t2-deploy release  <droid> <vX.Y.Z> tag a clean, tested, pushed main and push the tag
 #   t2-deploy deploy   <droid> [tag]    check out a tag in $T2_APPS and install its systemd units
+#   t2-deploy config   [commit]         check t2-config's merged main and make it live in $T2_APPS
+#   t2-deploy units                     write the deployed apps' systemd units again, after changing
+#                                       T2_CONFIG_DIR; restarts a service only if its unit changed
 #   t2-deploy undeploy <droid>          stop and remove the droid's units (keeps .env and var/)
 #   t2-deploy status                    deployed versions, timers and each droid's last run
 #   t2-deploy pending                   what is merged or released but not deployed; changes nothing
@@ -13,6 +16,9 @@
 # Settings come from the environment or, failing that, ~/.config/t2/deploy.conf (shell syntax):
 #   T2_SRC    development checkouts (default: the directory holding this t2-hq checkout)
 #   T2_APPS   deployed apps (required for deploy, undeploy and status)
+#   T2_CONFIG_DIR  the private configuration folder for every deployed app, such as ../t2-config,
+#             starting at each app's own folder. It is written into their systemd units, so no
+#             app needs it in its .env. Not set: each app uses the files it carries.
 # For tests: T2_UNIT_DIR (default ~/.config/systemd/user) and T2_SYSTEMCTL (default systemctl).
 #
 # This script never creates, reads or edits a .env file. It only checks that one exists.
@@ -24,14 +30,19 @@ CONF="${XDG_CONFIG_HOME:-$HOME/.config}/t2/deploy.conf"
 # by it.
 env_src="${T2_SRC-}"
 env_apps="${T2_APPS-}"
+env_config="${T2_CONFIG_DIR-}"
 # shellcheck source=/dev/null
 [[ -f "$CONF" ]] && source "$CONF"
 [[ -n "$env_src" ]] && T2_SRC="$env_src"
 [[ -n "$env_apps" ]] && T2_APPS="$env_apps"
+[[ -n "$env_config" ]] && T2_CONFIG_DIR="$env_config"
+T2_CONFIG_DIR="${T2_CONFIG_DIR:-}"
 T2_SRC="${T2_SRC:-$(dirname "$HQ")}"
 UNIT_DIR="${T2_UNIT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
 SYSTEMCTL="${T2_SYSTEMCTL:-systemctl}"
 DROIDS=(t2-d2 t2-k2 t2-bb8 t2-3po t2-r2 t2-hq)
+# The apps that read the private configuration
+CONFIG_APPS=(t2-d2 t2-k2 t2-3po t2-hq)
 CLEANUP=()
 trap 'rm -rf "${CLEANUP[@]}"' EXIT
 
@@ -39,7 +50,7 @@ die() { echo "t2-deploy: $*" >&2; exit 1; }
 info() { echo "==> $*"; }
 
 usage() {
-  sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 2
 }
 
@@ -163,7 +174,7 @@ render_units() {
   local app="$1" out="$2" src="$1/deploy/systemd"
   [[ -d "$src" ]] || die "$app has no deploy/systemd directory"
   if [[ -f "$src/render.py" ]]; then
-    "$app/.venv/bin/python" "$src/render.py" "$out" "$app" >/dev/null
+    T2_CONFIG_DIR="$T2_CONFIG_DIR" "$app/.venv/bin/python" "$src/render.py" "$out" "$app" >/dev/null
   else
     local f
     for f in "$src"/*.service "$src"/*.timer; do
@@ -173,11 +184,88 @@ render_units() {
   fi
 }
 
+# Whether the app reads the private configuration
+reads_config() {
+  local name
+  for name in "${CONFIG_APPS[@]}"; do [[ "$name" == "$1" ]] && return 0; done
+  return 1
+}
+
+# Stop before anything changes if T2_CONFIG_DIR can't be used by this app.
+check_config_dir() {
+  local droid="$1" app="$2"
+  [[ -n "$T2_CONFIG_DIR" ]] && reads_config "$droid" || return 0
+  [[ "$T2_CONFIG_DIR" != *[\"\\]* && "$T2_CONFIG_DIR" != *$'\n'* && "$T2_CONFIG_DIR" != "~"* ]] \
+    || die "T2_CONFIG_DIR can't start with ~ or have quotes, backslashes or line breaks"
+  (cd "$app" && cd "$T2_CONFIG_DIR") 2>/dev/null \
+    || die "T2_CONFIG_DIR=$T2_CONFIG_DIR isn't a folder, starting at $app; run: $0 config"
+}
+
+# Name the configuration folder in the app's services. It takes precedence over the app's .env.
+name_config() {
+  local droid="$1" out="$2" service line
+  [[ -n "$T2_CONFIG_DIR" ]] && reads_config "$droid" || return 0
+  line="Environment=\"T2_CONFIG_DIR=${T2_CONFIG_DIR//%/%%}\""
+  for service in "$out"/*.service; do
+    [[ -e "$service" ]] && ! grep -q '^Environment="*T2_CONFIG_DIR=' "$service" || continue
+    LINE="$line" awk '{ print } $0 == "[Service]" { print ENVIRON["LINE"] }' "$service" \
+      >"$service.new"
+    mv "$service.new" "$service"
+  done
+}
+
+# Write the app's units, and start what they schedule. Restarts its long-running service always, or
+# with "changed" only if that unit is different.
+install_units() {
+  local droid="$1" app="$2" restart="$3" prefix tmp
+  prefix="$(unit_prefix "$droid")"
+  tmp="$(mktemp -d)"
+  CLEANUP+=("$tmp")
+  render_units "$app" "$tmp"
+  name_config "$droid" "$tmp"
+  mkdir -p "$UNIT_DIR"
+
+  # Remove units this version no longer has, such as a session dropped from a schedule.
+  local unit
+  while read -r unit; do
+    [[ -n "$unit" && ! -e "$tmp/$unit" ]] || continue
+    info "removing stale unit $unit"
+    stop_unit "$unit"
+    rm -f "$UNIT_DIR/$unit"
+  done < <(installed_units "$prefix")
+
+  local service same=" "
+  for service in "$tmp"/*.service; do
+    [[ -e "$service" ]] && cmp -s "$service" "$UNIT_DIR/$(basename "$service")" \
+      && same+="$(basename "$service") "
+  done
+  install -m 0644 "$tmp"/* "$UNIT_DIR/"
+  # daemon-reload applies a changed schedule to a running timer. Timers are started, never
+  # restarted: restarting one forgets its last trigger, and systemd then fires at once every slot
+  # that passed since the timer was first started (a deploy at 20:28 ran the 08:30, 15:00, 15:30
+  # and 20:00 trading sessions again). Starting a running timer does nothing, and a new timer
+  # counts from now, so neither fires a past slot.
+  $SYSTEMCTL --user daemon-reload
+  local timer
+  for timer in "$tmp"/*.timer; do
+    [[ -e "$timer" ]] || continue
+    timer="$(basename "$timer")"
+    $SYSTEMCTL --user enable -q "$timer"
+    $SYSTEMCTL --user start "$timer"
+  done
+  # Long-running services (those with an [Install] section) start now and at boot.
+  for service in "$tmp"/*.service; do
+    [[ -e "$service" ]] && grep -q '^\[Install\]' "$service" || continue
+    service="$(basename "$service")"
+    $SYSTEMCTL --user enable -q "$service"
+    [[ "$restart" == changed && "$same" == *" $service "* ]] || $SYSTEMCTL --user restart "$service"
+  done
+}
+
 cmd_deploy() {
   local droid="$1" tag="${2:-}"
   require_apps
-  local repo="$T2_SRC/$droid" app="$T2_APPS/$droid" prefix
-  prefix="$(unit_prefix "$droid")"
+  local repo="$T2_SRC/$droid" app="$T2_APPS/$droid"
   [[ -d "$repo/.git" ]] || die "no checkout at $repo (needed for the remote URL)"
   local url
   url="$(git -C "$repo" remote get-url origin)"
@@ -200,6 +288,7 @@ cmd_deploy() {
     && [[ -n "$(git -C "$app" status --porcelain --untracked-files=no)" ]]; then
     die "$app has local changes; deployed apps are never edited by hand"
   fi
+  check_config_dir "$droid" "$app"
   git -C "$app" fetch -q --force --tags origin
   git -C "$app" rev-parse -q --verify "refs/tags/$tag" >/dev/null || die "no tag $tag in $url"
   git -C "$app" -c advice.detachedHead=false checkout -q --detach "refs/tags/$tag"
@@ -213,43 +302,7 @@ cmd_deploy() {
     die "$app/.env is missing: write it from $app/.env.example, then deploy again (no units installed)"
   fi
 
-  local tmp
-  tmp="$(mktemp -d)"
-  CLEANUP+=("$tmp")
-  render_units "$app" "$tmp"
-  mkdir -p "$UNIT_DIR"
-
-  # Remove units this version no longer has, such as a session dropped from a schedule.
-  local unit
-  while read -r unit; do
-    [[ -n "$unit" && ! -e "$tmp/$unit" ]] || continue
-    info "removing stale unit $unit"
-    stop_unit "$unit"
-    rm -f "$UNIT_DIR/$unit"
-  done < <(installed_units "$prefix")
-
-  install -m 0644 "$tmp"/* "$UNIT_DIR/"
-  # daemon-reload applies a changed schedule to a running timer. Timers are started, never
-  # restarted: restarting one forgets its last trigger, and systemd then fires at once every slot
-  # that passed since the timer was first started (a deploy at 20:28 ran the 08:30, 15:00, 15:30
-  # and 20:00 trading sessions again). Starting a running timer does nothing, and a new timer
-  # counts from now, so neither fires a past slot.
-  $SYSTEMCTL --user daemon-reload
-  local timer
-  for timer in "$tmp"/*.timer; do
-    [[ -e "$timer" ]] || continue
-    timer="$(basename "$timer")"
-    $SYSTEMCTL --user enable -q "$timer"
-    $SYSTEMCTL --user start "$timer"
-  done
-  # Long-running services (those with an [Install] section) start now and at boot.
-  local service
-  for service in "$tmp"/*.service; do
-    [[ -e "$service" ]] && grep -q '^\[Install\]' "$service" || continue
-    service="$(basename "$service")"
-    $SYSTEMCTL --user enable -q "$service"
-    $SYSTEMCTL --user restart "$service"
-  done
+  install_units "$droid" "$app" always
 
   if command -v loginctl >/dev/null \
     && [[ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null || true)" != "yes" ]]; then
@@ -257,7 +310,94 @@ cmd_deploy() {
     echo "         Turn it on with: loginctl enable-linger $USER" >&2
   fi
   info "$droid $(git -C "$app" describe --tags) deployed"
-  $SYSTEMCTL --user list-timers --all --no-pager "${prefix}*" || true
+  $SYSTEMCTL --user list-timers --all --no-pager "$(unit_prefix "$droid")*" || true
+}
+
+# Write the units of every deployed app that reads the configuration.
+cmd_units() {
+  require_apps
+  local droid
+  for droid in "${CONFIG_APPS[@]}"; do
+    [[ -d "$T2_APPS/$droid/.venv" && -n "$(installed_units "$(unit_prefix "$droid")")" ]] || continue
+    check_config_dir "$droid" "$T2_APPS/$droid"
+  done
+  for droid in "${CONFIG_APPS[@]}"; do
+    [[ -d "$T2_APPS/$droid/.venv" && -n "$(installed_units "$(unit_prefix "$droid")")" ]] || continue
+    install_units "$droid" "$T2_APPS/$droid" changed
+    info "$droid uses ${T2_CONFIG_DIR:-its own files}"
+  done
+}
+
+# Check a configuration folder with t2-hq's rules, then with the code of each deployed droid that
+# trades on it. None of these loads a .env file.
+check_config() {
+  local folder="$1" python="$HQ/.venv/bin/python"
+  [[ -x "$python" ]] || die "t2-hq has no virtual environment: run uv sync in $HQ"
+  "$python" -P -m t2hq.tradeconfig "$folder" || return 1
+  if [[ -d "$T2_APPS/t2-d2/.venv" ]]; then
+    "$T2_APPS/t2-d2/.venv/bin/python" -P - "$folder" <<'PY' || { echo "t2-d2 can't use it" >&2; return 1; }
+import sys
+from scheduler.configuration import ConfigError, load_configuration
+try:
+    config = load_configuration(sys.argv[1])
+except ConfigError as exc:
+    sys.exit(str(exc))
+sys.exit("still has made-up example stocks or rules" if config.is_example else 0)
+PY
+  fi
+  if [[ -d "$T2_APPS/t2-k2/.venv" ]]; then
+    "$T2_APPS/t2-k2/.venv/bin/python" -P - "$folder" <<'PY' || { echo "t2-k2 can't use it" >&2; return 1; }
+import sys
+from t2k2.config import Settings
+from t2k2.rules import load_rules
+from t2k2.strategy import StrategyError
+try:
+    rules = load_rules(Settings("-", "-", config_dir=sys.argv[1]))
+except StrategyError as exc:
+    sys.exit(str(exc))
+sys.exit("still has made-up example rules" if rules.is_example else 0)
+PY
+  fi
+}
+
+# Make a merged t2-config commit live. What is live stays if the new one fails a check.
+cmd_config() {
+  require_apps
+  local app="$T2_APPS/t2-config" want="${1:-origin/main}" url commit old tmp
+  if [[ ! -d "$app/.git" ]]; then
+    url="$(git -C "$T2_SRC/t2-config" remote get-url origin 2>/dev/null)" \
+      || die "no checkout at $T2_SRC/t2-config (needed for the remote URL)"
+    [[ ! -e "$app" || -z "$(ls -A "$app")" ]] || die "$app exists and isn't a t2-config checkout"
+    mkdir -p "$app"
+    git -C "$app" init -q
+    git -C "$app" remote add origin "$url"
+  fi
+  old="$(git -C "$app" rev-parse -q --verify HEAD || true)"
+  [[ -z "$(git -C "$app" status --porcelain)" ]] \
+    || die "$app has local changes; change t2-config through a pull request"
+  git -C "$app" fetch -q origin
+  commit="$(git -C "$app" rev-parse -q --verify "$want^{commit}")" || die "no commit $want in t2-config"
+  git -C "$app" merge-base --is-ancestor "$commit" origin/main \
+    || die "$want isn't merged into t2-config's main"
+
+  tmp="$(mktemp -d)"
+  CLEANUP+=("$tmp")
+  mkdir "$tmp/t2-config"
+  git -C "$app" archive "$commit" | tar -x -C "$tmp/t2-config"
+  info "checking t2-config ${commit:0:7}"
+  check_config "$tmp/t2-config" || die "t2-config ${commit:0:7} isn't valid, so nothing changed"
+
+  git -C "$app" -c advice.detachedHead=false checkout -q --detach "$commit"
+  # t2-d2's timers come from the schedules. In a process of its own, so a failure can be undone.
+  if ! "$HQ/bin/t2-deploy" units; then
+    [[ -n "$old" ]] || die "the units couldn't be written; t2-config ${commit:0:7} is checked out"
+    git -C "$app" -c advice.detachedHead=false checkout -q --detach "$old"
+    "$HQ/bin/t2-deploy" units || true
+    die "the units couldn't be written, so t2-config is back at ${old:0:7}"
+  fi
+  info "t2-config ${commit:0:7} is live"
+  [[ -n "$T2_CONFIG_DIR" ]] \
+    || echo "The apps don't use it yet: set T2_CONFIG_DIR=../t2-config in $CONF, then run: $0 units"
 }
 
 cmd_undeploy() {
@@ -297,6 +437,10 @@ cmd_status() {
       printf '%-7s %s\n' "$droid" "not deployed"
     fi
   done
+  if [[ -d "$T2_APPS/t2-config/.git" ]]; then
+    printf '%-7s %-9s %s\n' "t2-config" "$(git -C "$T2_APPS/t2-config" rev-parse --short HEAD)" \
+      "T2_CONFIG_DIR=${T2_CONFIG_DIR:-(not set: the apps use their own files)}"
+  fi
   echo
   $SYSTEMCTL --user list-timers --all --no-pager 't2*' || true
   local system
@@ -352,6 +496,8 @@ case "$command" in
   check) [[ $# -eq 1 ]] || usage; known_droid "$1"; cmd_check "$1" ;;
   release) [[ $# -eq 2 ]] || usage; known_droid "$1"; cmd_release "$1" "$2" ;;
   deploy) [[ $# -ge 1 && $# -le 2 ]] || usage; known_droid "$1"; cmd_deploy "$@" ;;
+  config) [[ $# -le 1 ]] || usage; cmd_config "$@" ;;
+  units) [[ $# -eq 0 ]] || usage; cmd_units ;;
   undeploy) [[ $# -eq 1 ]] || usage; known_droid "$1"; cmd_undeploy "$1" ;;
   status) [[ $# -eq 0 ]] || usage; cmd_status ;;
   pending) [[ $# -eq 0 ]] || usage; cmd_pending ;;

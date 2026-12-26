@@ -27,7 +27,7 @@ from .service import Ask, Orchestrator, format_status
 from .store import Store
 from .t2config import FILES, ConfigFolderError, find_config
 from .telegram import Telegram
-from .tradeconfig import check_folder
+from .tradeconfig import APP_DIR, check_folder
 
 logger = logging.getLogger("t2hq")
 
@@ -35,15 +35,13 @@ EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_CONFIG = 2
 
-# This app's own folder: the checkout that holds src/ and examples/.
-APP_DIR = Path(__file__).resolve().parents[2]
-
 
 def _droids(settings: Settings) -> Droids:
     return Droids(
         settings.apps_dir.resolve(),
         settings.state_dir,
         dry_run_timeout=settings.dry_run_timeout_seconds,
+        config_dir=settings.t2_config_dir,
     )
 
 

@@ -8,6 +8,7 @@ with something the operator didn't mean.
 from __future__ import annotations
 
 import re
+import sys
 from collections import Counter
 from collections.abc import Hashable
 from datetime import date
@@ -18,7 +19,19 @@ from zoneinfo import ZoneInfo
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from .t2config import FILES, SCHEDULES, STOCKS, STRATEGY, THESIS, ConfigFolder
+from .t2config import (
+    FILES,
+    SCHEDULES,
+    STOCKS,
+    STRATEGY,
+    THESIS,
+    ConfigFolder,
+    ConfigFolderError,
+    find_config,
+)
+
+# This app's own folder: the checkout that holds src/ and examples/.
+APP_DIR = Path(__file__).resolve().parents[2]
 
 Market = Literal["uk", "us", "europe"]
 Weekday = Literal["monday", "tuesday", "wednesday", "thursday", "friday"]
@@ -332,3 +345,19 @@ def check_folder(folder: ConfigFolder, examples: Path) -> list[str]:
             if name != SCHEDULES and _same_as_example(folder, reference, name)
         ]
     return problems
+
+
+def main(argv: list[str]) -> int:
+    """Check one folder for ``bin/t2-deploy``. Unlike ``t2-hq``, this never loads ``.env``."""
+    try:
+        folder = find_config(APP_DIR, str(Path(argv[0]).absolute()))
+    except ConfigFolderError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    problems = check_folder(folder, APP_DIR / "examples")
+    print("\n".join(problems), end="\n" if problems else "", file=sys.stderr)
+    return 2 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

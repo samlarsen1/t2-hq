@@ -25,6 +25,9 @@ from typing import Any, Literal
 
 import yaml
 
+from .t2config import SCHEDULES, STOCKS, STRATEGY, ConfigFolder, ConfigFolderError, find_config
+from .tradeconfig import APP_DIR
+
 logger = logging.getLogger(__name__)
 
 DroidName = Literal["t2-d2", "t2-k2", "t2-bb8", "t2-3po", "t2-r2"]
@@ -41,14 +44,12 @@ MAX_CONFIG_CHARS = 12_000
 class DroidSpec:
     name: DroidName
     unit_prefix: str
-    configs: tuple[str, ...]
+    configs: tuple[str, ...]  # what it reads from the configuration folder
 
 
 DROIDS: dict[str, DroidSpec] = {
-    "t2-d2": DroidSpec(
-        "t2-d2", "t2d2", ("config/stocks.yaml", "config/strategy.yaml", "config/schedules.yaml")
-    ),
-    "t2-k2": DroidSpec("t2-k2", "t2k2", ("config/strategy.yaml",)),
+    "t2-d2": DroidSpec("t2-d2", "t2d2", (STOCKS, STRATEGY, SCHEDULES)),
+    "t2-k2": DroidSpec("t2-k2", "t2k2", (STRATEGY,)),
     "t2-bb8": DroidSpec("t2-bb8", "t2bb8", ()),
     "t2-3po": DroidSpec("t2-3po", "t2-3po", ()),
     "t2-r2": DroidSpec("t2-r2", "t2r2", ()),
@@ -128,8 +129,13 @@ class Droids:
         dry_run_timeout: float = 900,
         systemctl: str = "systemctl",
         runner: Runner = run_process,
+        config_dir: str | None = None,
+        home: Path = APP_DIR,
     ) -> None:
+        """``config_dir`` is ``T2_CONFIG_DIR``, starting at this app's own folder, ``home``."""
         self.apps_dir = apps_dir
+        self.config_dir = (config_dir or "").strip()
+        self.home = home
         self.state_dir = state_dir
         self.dry_run_timeout = dry_run_timeout
         self.systemctl = systemctl
@@ -218,12 +224,33 @@ class Droids:
             timers = f"unavailable: {exc}"
         return {"droids": droids, "timers": timers}
 
+    def config_folder(self) -> ConfigFolder | None:
+        """The private configuration folder, or ``None`` if the droids still use their own files."""
+        if not self.config_dir:
+            return None
+        try:
+            return find_config(self.home, self.config_dir)
+        except ConfigFolderError as exc:
+            raise DroidError(str(exc)) from None
+
+    def config_file(self, droid: str, name: str) -> Path:
+        """Where the droid reads one of its configuration files from, in the droid's own order."""
+        folder = self.config_folder()
+        if folder is not None:
+            return folder.file(name)
+        app = self.app(droid)
+        own = app / "config"
+        if (own / STRATEGY).exists():
+            return own / name
+        return ConfigFolder(app / "examples", is_example=True).file(name)
+
     def config(self, name: str) -> dict[str, str]:
         """The droid's configuration files, as text."""
-        app = self.app(name)
+        self.app(name)
         files = {}
-        for relative in DROIDS[name].configs:
-            path = app / relative
+        for file in DROIDS[name].configs:
+            path = self.config_file(name, file)
+            relative = f"{path.parent.name}/{path.name}"
             try:
                 files[relative] = path.read_text(encoding="utf-8")[:MAX_CONFIG_CHARS]
             except OSError as exc:
@@ -235,7 +262,7 @@ class Droids:
     def sessions(self) -> list[str]:
         """t2-d2's session names, from its schedules.yaml."""
         try:
-            data = yaml.safe_load((self.app("t2-d2") / "config/schedules.yaml").read_text())
+            data = yaml.safe_load(self.config_file("t2-d2", SCHEDULES).read_text("utf-8"))
             return [str(name) for name in (data.get("sessions") or {})]
         except (OSError, yaml.YAMLError, AttributeError):
             return []

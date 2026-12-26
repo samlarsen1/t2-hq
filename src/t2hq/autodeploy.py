@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 
 # t2-hq last: deploying it restarts the orchestrator.
 APPS = (*DROIDS, "t2-hq")
+# The private configuration, and the droids whose runs a change to it must keep clear of.
+CONFIG = "t2-config"
+CONFIG_READERS = ("t2-d2", "t2-k2", "t2-3po")
 # A droid isn't deployed this close to one of its scheduled runs.
 BEFORE_RUN = timedelta(minutes=15)
 AFTER_RUN = timedelta(minutes=10)
@@ -138,6 +141,8 @@ class AutoDeploy:
             "T2_APPS": str(self.droids.apps_dir.resolve()),
         }
         env.pop("VIRTUAL_ENV", None)
+        # The deploy tool's own settings file decides this, not what this service was started with.
+        env.pop("T2_CONFIG_DIR", None)
         self.sources.mkdir(parents=True, exist_ok=True)
         try:
             return await self._run(argv, self.sources, env, timeout)
@@ -151,8 +156,8 @@ class AutoDeploy:
             raise DeployError(f"git {args[0]} failed: {detail[:200]}")
         return result.stdout.strip()
 
-    async def _tool(self, command: str, name: str, tag: str, timeout: float) -> None:
-        result = await self._cmd([str(self.tool), command, name, tag], timeout)
+    async def _tool(self, *args: str, timeout: float) -> None:
+        result = await self._cmd([str(self.tool), *args], timeout)
         if result.returncode != 0:
             lines = (result.stdout + "\n" + result.stderr).strip().splitlines()[-6:]
             raise DeployError("\n".join(line[:200] for line in lines))
@@ -208,7 +213,7 @@ class AutoDeploy:
                 return
             self._remember(name, release_commit=commit)
             try:
-                await self._tool("release", name, merged, RELEASE_TIMEOUT)
+                await self._tool("release", name, merged, timeout=RELEASE_TIMEOUT)
             except DeployError as exc:
                 self._report(
                     name,
@@ -228,7 +233,7 @@ class AutoDeploy:
             return
         self._remember(name, tried=released)
         try:
-            await self._tool("deploy", name, released, DEPLOY_TIMEOUT)
+            await self._tool("deploy", name, released, timeout=DEPLOY_TIMEOUT)
         except DeployError as exc:
             self._report(
                 name,
@@ -241,6 +246,41 @@ class AutoDeploy:
             name,
             f"🚀 {name} {released} deployed (was {deployed}).\n"
             f"To go back: bin/t2-deploy deploy {name} {deployed}",
+        )
+
+    async def update_config(self) -> None:
+        """Make t2-config's merged ``main`` live, once, if the operator has deployed it before."""
+        app = self.droids.apps_dir.resolve() / CONFIG
+        if not (app / ".git").exists():
+            return
+        await self._git(app, "fetch", "--quiet", "origin")
+        merged = await self._git(app, "rev-parse", "origin/main")
+        live = await self._git(app, "rev-parse", "HEAD")
+        if merged == live:
+            self._remember(CONFIG, tried=merged)
+            return
+        if self._state().get(CONFIG, {}).get("tried") == merged:
+            return
+        for name in CONFIG_READERS:
+            if await self._busy(name):
+                logger.info(
+                    "auto_deploy_waiting app=%s commit=%s droid=%s", CONFIG, merged[:7], name
+                )
+                return
+        self._remember(CONFIG, tried=merged)
+        try:
+            await self._tool("config", merged, timeout=DEPLOY_TIMEOUT)
+        except DeployError as exc:
+            self._report(
+                CONFIG,
+                f"❌ {CONFIG} {merged[:7]} isn't live, so {live[:7]} is still used.\n{exc}\n"
+                "It is tried again when its main changes.",
+            )
+            return
+        self._report(
+            CONFIG,
+            f"🚀 {CONFIG} {merged[:7]} is live (was {live[:7]}).\n"
+            f"To go back: bin/t2-deploy config {live[:7]}, or revert the pull request.",
         )
 
     async def run_once(self) -> bool:
@@ -260,4 +300,9 @@ class AutoDeploy:
             except (DeployError, DroidError) as exc:
                 logger.warning("auto_deploy_failed app=%s error=%s", name, exc)
                 ok = False
+        try:
+            await self.update_config()
+        except (DeployError, DroidError) as exc:
+            logger.warning("auto_deploy_failed app=%s error=%s", CONFIG, exc)
+            ok = False
         return ok

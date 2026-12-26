@@ -157,5 +157,7 @@ Deployed apps sit side by side, so `t2-3po` reads `../t2-d2/config/` and `../t2-
 configuration that is actually running, not a development branch.
 
 That configuration is moving to one private folder beside the apps, `t2-config`, which each app finds
-through `T2_CONFIG_DIR` ([decision 002](docs/decisions/002-private-configuration.md)). The droids still
-read their own files until each has moved.
+through `T2_CONFIG_DIR` ([decision 002](docs/decisions/002-private-configuration.md)). It is set once, in
+`~/.config/t2/deploy.conf`. `bin/t2-deploy config` checks a merged change, makes it live and writes the
+units again; the deploy runner does that after each merge, away from the droids' runs. Until the setting is
+there, the droids read their own files.

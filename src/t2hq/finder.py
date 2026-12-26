@@ -34,6 +34,7 @@ from .autodeploy import APPS, write_result
 from .droids import DROIDS, DroidError, Droids, ProcessResult, Runner, run_process
 from .policy import REPOS, TRADING_REPOS
 from .pulls import Pulls, PullsError
+from .t2config import STOCKS
 
 logger = logging.getLogger(__name__)
 
@@ -434,10 +435,18 @@ class Finder:
         return [Evidence(app, "code", text) for text in dict.fromkeys(lines)]
 
     def _stocks(self) -> set[str]:
+        """Every stock's names, so that none is repeated in public. The rest isn't looked at."""
         try:
-            path = self.droids.app("t2-d2") / "config/stocks.yaml"
+            private = self.droids.config_folder() is not None
+        except DroidError as exc:
+            raise FinderError(f"can't read the private configuration: {exc}") from None
+        try:
+            path = self.droids.config_file("t2-d2", STOCKS)
             return stock_names(yaml.safe_load(path.read_text("utf-8")))
-        except (OSError, yaml.YAMLError):
+        except (OSError, yaml.YAMLError) as exc:
+            if private:
+                # Without the names, an issue couldn't be checked against them.
+                raise FinderError(f"can't read the private stocks ({type(exc).__name__})") from None
             # Reports still name them, and anything that looks like a symbol is refused anyway.
             return set()
 

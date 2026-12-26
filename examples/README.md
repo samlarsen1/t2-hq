@@ -37,11 +37,19 @@ name. Their numbers are yours to change.
 
 ## One setting: `T2_CONFIG_DIR`
 
-Each app that reads the files finds them through one line in its own `.env`:
+Each app that reads the files finds them through one setting:
 
 ```bash
 T2_CONFIG_DIR=../t2-config
 ```
+
+| Where | Where to put it |
+|---|---|
+| Deployed apps | once, in `~/.config/t2/deploy.conf`. `bin/t2-deploy` writes it into each app's systemd units. |
+| By hand, in a checkout | in front of the command, or in that app's `.env` |
+
+Deploying never reads or writes a `.env` file. If a deployed app's `.env` has the setting too, the one
+in its systemd unit is used.
 
 - **The path starts at the app's own folder,** wherever you run it from. The repositories sit side by
   side both where you develop and where you deploy, so the same line works in both. A full path also
@@ -79,17 +87,30 @@ T2_CONFIG_DIR=../t2-config
 
    It lists everything to fix, including an example you copied and didn't fill in.
 6. Commit and push. Protect `main` if your GitHub plan offers that for private repositories.
-7. Add `T2_CONFIG_DIR=../t2-config` to the `.env` of `t2-d2`, `t2-k2`, `t2-3po` and `t2-hq`.
-8. Do a dry run of `t2-d2` and `t2-k2`, and confirm that each names your folder, not the examples.
-9. Only then allow real orders.
+7. Deploy it. From `t2-hq`, with the markets closed:
+
+   ```bash
+   bin/t2-deploy config      # check the merged main, and put it beside the deployed apps
+   ```
+
+8. In each deployed app that trades, do a dry run with the setting in front of the command, and confirm
+   that it names your folder, not the examples.
+9. Add `T2_CONFIG_DIR=../t2-config` to `~/.config/t2/deploy.conf`, then run `bin/t2-deploy units`. From
+   the next scheduled run, every app uses your folder.
 
 ## Changing it
 
 Make each change on a branch, run `check-config`, and merge a pull request, so there is a reason and a
-way back. An accepted `t2-3po` suggestion will arrive as a pull request there too. You always do the
-merging: nothing in T2 merges a change to `t2-config`.
+way back. An accepted `t2-3po` suggestion arrives as a pull request there too, once `T2_CONFIG_DIR` is
+set and only while GitHub says the repository is private. You always do the merging: nothing in T2 merges
+a change to `t2-config`.
 
-To go back, revert the merge and check the files again.
+Once merged, a change goes live by itself within about 10 minutes, or later if a droid is running or
+about to. It is checked first, by `t2-hq` and by the code of each droid that trades. If a check fails, the
+previous version stays live. The bot tells you either way. A changed schedule changes the timers too.
+
+To go back, revert the pull request, or run `bin/t2-deploy config <commit>` with an earlier commit. Without
+the deploy runner, run `bin/t2-deploy config` after each merge, away from the droids' runs.
 
 ## Keeping it private
 

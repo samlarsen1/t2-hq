@@ -7,8 +7,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 from conftest import ADVICE, write_exec
+from private import write_private
 from t2hq.droids import Droids
 from t2hq.prs import PullRequestError, PullRequests, repo_slug
 from test_configedit import STOCKS, STRATEGY
@@ -19,6 +21,7 @@ dir="$(dirname "$0")"
 printf '%s\\n' "$*" >> "$dir/gh.log"
 case "$1 $2" in
   "auth git-credential") exit 0 ;;
+  "repo view") cat "$dir/private" ;;
   "pr list") head="$(printf '%s\\n' "$@" | grep -A1 -- --head | tail -1)"
              [[ -f "$dir/pr-$(basename "$head")" ]] && cat "$dir/pr-$(basename "$head")"; exit 0 ;;
   "pr create") head="$(printf '%s\\n' "$@" | grep -A1 -- --head | tail -1)"
@@ -168,3 +171,110 @@ async def test_works_with_a_relative_state_directory(
     assert (await prs.open("e3a79f4f")).created is True
     assert (tmp_path / "var/repos/t2-d2/.git").is_dir()
     assert not (tmp_path / "var/repos/var").exists()
+
+
+@pytest.fixture
+def private_prs(droids: Droids, github: Path, tmp_path: Path, apps: Path) -> PullRequests:
+    """The same, once the droids read t2-config."""
+    work = write_private(tmp_path / "seed/t2-config")
+    git("init", "-q", "-b", "main", cwd=work)
+    git("add", ".", cwd=work)
+    git("commit", "-q", "-m", "seed", cwd=work)
+    bare = github / "owner/t2-config.git"
+    git("clone", "-q", "--bare", str(work), str(bare), cwd=tmp_path)
+    git("clone", "-q", str(bare), str(apps / "t2-config"), cwd=tmp_path)
+    remote = "git@github.com:owner/t2-config.git"
+    git("remote", "set-url", "origin", remote, cwd=apps / "t2-config")
+    droids.config_dir, droids.home = "../t2-config", apps / "t2-hq"
+    (tmp_path / "bin/private").write_text("true")
+    return PullRequests(
+        droids,
+        tmp_path / "state/repos",
+        gh=str(tmp_path / "bin/gh"),
+        git_url=f"file://{github}/{{slug}}.git",
+    )
+
+
+def suggest(apps: Path, **changes: object) -> None:
+    """Replace the stored advice with one suggestion."""
+    suggestion = {**ADVICE["suggestions"][0], "id": "0badc0de", "details": {}, **changes}
+    path = apps / "t2-3po/var/suggestions/2026-11-22_advice.json"
+    path.write_text(json.dumps({**ADVICE, "suggestions": [suggestion]}))
+
+
+@pytest.mark.parametrize(
+    ("droid", "file", "target"),
+    [
+        ("t2-d2", "config/strategy.yaml", "modes.mild.min_daily_dip_pct"),
+        ("t2-k2", "strategy.yaml", "sell.overbought.rsi_min"),
+    ],
+)
+async def test_a_suggestion_goes_to_the_private_repository(
+    private_prs: PullRequests,
+    github: Path,
+    apps: Path,
+    tmp_path: Path,
+    droid: str,
+    file: str,
+    target: str,
+) -> None:
+    """In the old form, with ``config/`` and no section, or in t2-config's own."""
+    strategy = yaml.safe_load((apps / "t2-config/strategy.yaml").read_text())
+    section = "buy" if droid == "t2-d2" else "sell"
+    keys = [section, *target.removeprefix(f"{section}.").split(".")]
+    value = strategy
+    for key in keys:
+        value = value[key]
+    new = float(value) - 1
+    suggest(
+        apps,
+        kind="change_threshold",
+        droid=droid,
+        file=file,
+        target=target,
+        current=str(value),
+        proposed=str(new),
+    )
+    pr = await private_prs.open("0badc0de")
+    assert pr.created
+    text = git("show", "task/3po-0badc0de:strategy.yaml", cwd=github / "owner/t2-config.git")
+    after = yaml.safe_load(text)
+    for key in keys:
+        after = after[key]
+    assert after == new
+    log = (tmp_path / "bin/gh.log").read_text()
+    assert "pr create -R owner/t2-config" in log
+    assert "owner/t2-d2" not in log and "owner/t2-k2" not in log
+
+
+@pytest.mark.parametrize("answer", ["false", ""])
+async def test_nothing_is_sent_unless_the_repository_is_private(
+    private_prs: PullRequests, github: Path, tmp_path: Path, answer: str
+) -> None:
+    (tmp_path / "bin/private").write_text(answer)
+    with pytest.raises(PullRequestError, match="nothing was sent"):
+        await private_prs.open("e3a79f4f")
+    assert git("branch", "--list", "task/*", cwd=github / "owner/t2-config.git") == ""
+    assert "pr " not in (tmp_path / "bin/gh.log").read_text()
+
+
+async def test_refuses_what_would_make_the_configuration_invalid(
+    private_prs: PullRequests, github: Path, apps: Path
+) -> None:
+    stocks = yaml.safe_load((apps / "t2-config/stocks.yaml").read_text())
+    [stock, *_] = stocks["markets"]["uk"]["tickers"]
+    change = {"target": stock["symbol"], "current": stock["strategy"]}
+    suggest(apps, **change, proposed="no_such_mode")
+    with pytest.raises(PullRequestError, match="would make t2-config invalid"):
+        await private_prs.open("0badc0de")
+    assert git("branch", "--list", "task/*", cwd=github / "owner/t2-config.git") == ""
+    suggest(apps, **change, proposed="aggressive")
+    assert (await private_prs.open("0badc0de")).created  # the refusal left nothing behind
+
+
+async def test_a_suggestion_for_the_private_files_waits_for_the_setting(
+    prs: PullRequests, apps: Path
+) -> None:
+    suggest(apps, file="stocks.yaml")
+    with pytest.raises(PullRequestError, match="T2_CONFIG_DIR isn't set"):
+        await prs.open("0badc0de")
