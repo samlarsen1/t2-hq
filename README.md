@@ -225,7 +225,9 @@ no tools.
 - **What the model sees** is masked too: figures, stocks, paths and long identifiers are taken out.
 - **No repeats:** a problem with an open issue, or one you closed as not planned, isn't filed again.
   Closing an issue as completed means it was fixed, so it can come back if the problem does.
-- **Ignored:** connection failures seen once or twice that recovered.
+- **Ignored:** connection failures seen once or twice that recovered, any failure the app logged a recovery
+  from, and problems from before an app's current version was deployed, as that version may have fixed
+  them. If it hasn't, they are found the next time they happen.
 - **To pause it,** put `factory:paused` on any open t2-hq issue.
 
 Issues are filed with your `gh` login, or `GITHUB_TOKEN`, which then also needs issues write access.
