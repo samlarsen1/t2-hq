@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -65,3 +66,21 @@ def test_only_the_files_an_app_needs_must_be_there(app: Path, tmp_path: Path) ->
 def test_only_known_files_can_be_asked_for(app: Path) -> None:
     with pytest.raises(ValueError):
         c.find_config(app, None).file("../.env")
+
+
+def test_a_report_names_the_commit_but_not_the_place(app: Path, tmp_path: Path) -> None:
+    folder = c.find_config(app, "../t2-config")
+    assert folder.summary() == {"folder": "t2-config", "example": False, "commit": None}
+
+    def git(*args: str) -> None:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "-C", str(folder.path), *identity, *args], check=True)
+
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-q", "-m", "x")
+    commit = str(folder.summary()["commit"])
+    assert len(commit) >= 7 and "dirty" not in commit
+    folder.file(c.STOCKS).write_text("changed")
+    assert folder.summary()["commit"] == f"{commit}-dirty"
+    assert c.find_config(app, None).summary()["example"] is True

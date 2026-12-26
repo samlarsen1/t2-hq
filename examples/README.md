@@ -59,7 +59,7 @@ T2_CONFIG_DIR=../t2-config
 ## Set up your own
 
 1. Create a **private** repository called `t2-config`. Check that it is private before adding anything:
-   `gh repo view <you>/t2-config --json visibility`.
+   `gh repo view <you>/t2-config --json isPrivate`.
 2. Clone it beside the other T2 repositories.
 3. Copy the examples into it, without `.example` in their names. From the folder holding them all:
 
