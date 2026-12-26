@@ -168,3 +168,27 @@ async def test_errors_from_gh(droids: Droids) -> None:
     for runner in (missing, slow, garbled):
         with pytest.raises(PullsError):
             await Pulls(droids, runner=runner).ready("owner", "t2-d2")
+
+
+@pytest.mark.parametrize(
+    ("stderr", "reason"),
+    [
+        (
+            'Unknown JSON field: "stateReason"\nAvailable fields:\n  assignees\n  url\n',
+            'Unknown JSON field: "stateReason"',
+        ),
+        ("Warning: 1 uncommitted change\n\ncreate failed\n", "create failed"),
+        ("Warning: something odd\n", "Warning: something odd"),
+        ("gh: Not Found (HTTP 404)\n", "gh: Not Found (HTTP 404)"),
+        ("", ""),
+    ],
+)
+async def test_a_gh_error_gives_the_line_that_says_why(
+    droids: Droids, stderr: str, reason: str
+) -> None:
+    async def failing(*_: Any) -> ProcessResult:
+        return ProcessResult(1, "", stderr)
+
+    with pytest.raises(PullsError) as caught:
+        await Pulls(droids, runner=failing).gh_cmd("issue", "list")
+    assert str(caught.value) == f"gh failed: {reason}"
