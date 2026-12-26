@@ -122,7 +122,7 @@ label. The reasoning is in [docs/decisions/001](docs/decisions/001-change-catego
 | `t2-d2` | portfolio, place buys | its own logs and reports | none | one timer per trading session, weekdays |
 | `t2-k2` | portfolio, place and cancel its own sells | its own reports | none | weekly |
 | `t2-bb8` | instrument metadata, at most one harvest per 20 hours | its data folder (local only, not in git) | none | weekly |
-| `t2-3po` | GET only | its reports and suggestions | Gemini Flash (free tier) or Ollama | daily review of 2 stocks; weekly advice |
+| `t2-3po` | GET only | its reports and suggestions | Gemini Flash (free tier) or Ollama | daily review of 2 stocks; weekly advice; monthly holdings check |
 | `t2-r2` | GET only (order history) | its ledger (`var/ledger.db`) | none | daily |
 | `t2-hq` | none | pull requests, Telegram, its own state; its deploy runner writes release tags and the deployed apps; its Builder pushes branches and merges only what `policy.py` allows; its Finder files issues | Gemini Flash or Ollama; Claude Code for the Builder | always on |
 

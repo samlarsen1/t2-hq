@@ -10,7 +10,13 @@ import pytest
 from pydantic_ai.messages import ModelMessage
 
 from conftest import ADVICE, report
-from t2hq.digest import advice_messages, failure_alert, parse_callback, review_messages
+from t2hq.digest import (
+    advice_messages,
+    failure_alert,
+    holdings_messages,
+    parse_callback,
+    review_messages,
+)
 from t2hq.droids import Droids
 from t2hq.prs import PullRequest, PullRequestError
 from t2hq.service import Orchestrator, merge_buttons
@@ -298,6 +304,40 @@ def test_review_messages_are_capped_and_only_for_reviews() -> None:
     advise["command"] = "advise"
     assert review_messages(advise) == []
     assert review_messages(json.loads(report("t2-k2", "17"))) == []
+
+
+async def test_watch_sends_a_finished_holdings_check_once(
+    setup: tuple[Orchestrator, FakeBot, list[str]], apps: Path
+) -> None:
+    orchestrator, bot, _ = setup
+    orchestrator.seed_watch()
+    runs = apps / "t2-3po/var/runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    run = _review() | {"command": "holdings", "dry_run": False}
+    run["result"] = {"finished": False, "remaining": 20}
+    (runs / "20270101T100000Z-holdings.json").write_text(json.dumps(run))
+    await orchestrator.watch_once()
+    assert bot.sent == []
+
+    summary = "\n".join(["x" * 190] * 5)
+    run["result"] = {"message": "2027-01: 9 of 9 assessed.", "stocks": [{"summary": summary}] * 9}
+    (runs / "20270102T100000Z-holdings.json").write_text(json.dumps(run))
+    await orchestrator.watch_once()
+    await orchestrator.watch_once()
+    texts = [message for message, _ in bot.sent]
+    assert texts[0] == "🗂 T2-3PO holdings check\n2027-01: 9 of 9 assessed."
+    # Three to a message, not one message for each.
+    assert len(texts) == 1 + 3 and all(len(text) < 4096 for text in texts)
+    assert sum(text.count(summary) for text in texts) == 9
+
+
+def test_holdings_messages_are_only_for_holdings() -> None:
+    assert holdings_messages(_review()) == []
+    assert holdings_messages(_review() | {"command": "holdings", "result": None}) == []
+    other = {"droid": "t2-d2", "command": "holdings", "result": {"message": "x"}}
+    assert holdings_messages(other) == []
+    header, _ = advice_messages({"created_at": "2027-01-07", "source": "holdings"})[0]
+    assert header.startswith("T2-3PO holdings check, 2027-01-07")
 
 
 def test_digest_and_alert_formatting() -> None:

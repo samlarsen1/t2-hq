@@ -20,7 +20,8 @@ def advice_messages(run: dict[str, Any]) -> list[tuple[str, Buttons | None]]:
     """One header message, then one message per suggestion with accept and reject buttons."""
     suggestions = run.get("suggestions") or []
     created = str(run.get("created_at", ""))[:10]
-    header = f"T2-3PO strategy advice, {created}: {len(suggestions)} suggestion(s)."
+    what = "holdings check" if run.get("source") == "holdings" else "strategy advice"
+    header = f"T2-3PO {what}, {created}: {len(suggestions)} suggestion(s)."
     if not suggestions:
         header += "\n\nNo changes suggested."
     no_change = str(run.get("no_change") or "").strip()
@@ -72,29 +73,55 @@ def _title(s: dict[str, Any]) -> str:
 
 SUMMARY_LINES = 5
 SUMMARY_LINE_CHARS = 200
+# Holdings are sent a few to a message, as there can be dozens. Telegram's limit is 4096.
+GROUP_CHARS = 3500
+MESSAGE_CHARS = 3000
+
+
+def _stock_summaries(result: Any) -> list[str]:
+    """Each ``result.stocks[].summary``, cut to five lines of 200 characters here too, so a long
+    summary can't flood the chat. Stocks without one are skipped."""
+    stocks = result.get("stocks") if isinstance(result, dict) else None
+    summaries = []
+    for entry in stocks if isinstance(stocks, list) else []:
+        summary = entry.get("summary") if isinstance(entry, dict) else None
+        if isinstance(summary, str) and summary.strip():
+            lines = [line[:SUMMARY_LINE_CHARS] for line in summary.strip().splitlines()]
+            summaries.append("\n".join(lines[:SUMMARY_LINES]))
+    return summaries
+
+
+def holdings_messages(report: dict[str, Any]) -> list[str]:
+    """The overview, then every holding's summary, from a finished t2-3po ``holdings`` run.
+
+    The check is spread over several days, and the runs before the last have no ``message``.
+    """
+    if report.get("droid") != "t2-3po" or report.get("command") != "holdings":
+        return []
+    result = report.get("result")
+    message = result.get("message") if isinstance(result, dict) else None
+    if not isinstance(message, str) or not message.strip():
+        return []
+    label = "🗂 T2-3PO holdings check" + (" (dry run)" if report.get("dry_run") else "")
+    messages = [f"{label}\n{message.strip()[:MESSAGE_CHARS]}"]
+    group = ""
+    for summary in _stock_summaries(result):
+        if group and len(group) + len(summary) > GROUP_CHARS:
+            messages.append(group)
+            group = ""
+        group += ("\n\n" if group else "") + summary
+    return [*messages, group] if group else messages
 
 
 def review_messages(report: dict[str, Any]) -> list[str]:
     """One message per stock in a t2-3po ``review`` run report: its recommendation in five lines.
 
-    The lines come from t2-3po's ``result.stocks[].summary``; they are cut to five lines of 200
-    characters here too, so a long summary can't flood the chat. Stocks without one are skipped.
+    The lines come from t2-3po's ``result.stocks[].summary``.
     """
     if report.get("droid") != "t2-3po" or report.get("command") != "review":
         return []
-    result = report.get("result")
-    stocks = result.get("stocks") if isinstance(result, dict) else None
-    if not isinstance(stocks, list):
-        return []
     label = "T2-3PO review (dry run)" if report.get("dry_run") else "T2-3PO review"
-    messages = []
-    for entry in stocks:
-        summary = entry.get("summary") if isinstance(entry, dict) else None
-        if not isinstance(summary, str) or not summary.strip():
-            continue
-        lines = [line[:SUMMARY_LINE_CHARS] for line in summary.strip().splitlines()]
-        messages.append(f"🔭 {label}\n" + "\n".join(lines[:SUMMARY_LINES]))
-    return messages
+    return [f"🔭 {label}\n{summary}" for summary in _stock_summaries(report.get("result"))]
 
 
 def failure_alert(report: dict[str, Any]) -> str:

@@ -11,7 +11,7 @@ through Telegram, that reports on the droids and passes on strategy advice from 
 | `t2-d2` | buys dips (DCA) across UK, US and EU stocks | places buy orders | systemd timers, one per trading session |
 | `t2-k2` | harvests gains from overbought holdings | places sell orders | weekly timer |
 | `t2-bb8` | harvests the Trading212 instrument list | metadata only | weekly timer |
-| `t2-3po` | advisory council: reviews theses, strategy and configuration | read-only | daily review, weekly advice |
+| `t2-3po` | advisory council: reviews theses, strategy and configuration | read-only | daily review, weekly advice, monthly holdings check |
 | `t2-r2` | trade ledger: every order and fill, and who placed it | read-only | daily timer |
 | `t2-core` | shared library: the price store | none | library, no timer |
 | **t2-hq** (this repo) | plan, contract, deploy tool, and the orchestrator: a read-only Telegram assistant | none | long-running service |
@@ -75,9 +75,9 @@ place, change or cancel an order.
 - **Commands:** `/status` (versions, last runs, next timers), `/advice` (open suggestions),
   `/reset` (forget the conversation), `/help`.
 - **It tells you** when t2-3po's weekly advice is ready, one message per suggestion; after each
-  t2-3po review, each stock's recommendation in at most five lines; and when any droid run fails.
-  It also tells you when a pull request on any T2 repository is
-  ready to review (see below). Each suggestion has three buttons:
+  t2-3po review, each stock's recommendation in at most five lines; the monthly
+  check of what you hold, as an overview and then a few holdings to a message; and when any droid run
+  fails. It also tells you when a pull request on any T2 repository is ready to review (see below). Each suggestion has three buttons:
   - **📝 Open PR:** t2-hq makes the change in a pull request on the droid's repository, for you
     to review and merge, and records the suggestion as accepted.
   - **✅ Accept:** you've made the change yourself.
