@@ -9,6 +9,7 @@ Standard library only, so every app can carry it without new dependencies.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -61,8 +62,14 @@ class ConfigFolder:
 def _commit(path: Path) -> str | None:
     """The folder's Git commit, with ``-dirty`` after it for changes that aren't committed."""
     describe = ["git", "-C", str(path), "describe", "--always", "--exclude=*", "--dirty"]
+    # Ask about this folder only: not a repository named in Git's own variables (as in a hook), nor
+    # one that the folder merely sits inside.
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    env["GIT_CEILING_DIRECTORIES"] = str(path.parent)
     try:
-        done = subprocess.run(describe, capture_output=True, text=True, timeout=10, check=True)
+        done = subprocess.run(
+            describe, capture_output=True, text=True, timeout=10, check=True, env=env
+        )
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout.strip() or None
