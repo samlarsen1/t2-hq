@@ -7,6 +7,7 @@ import asyncio
 import logging
 import os
 import sys
+from pathlib import Path
 
 from pydantic_ai.exceptions import AgentRunError, FallbackExceptionGroup
 from pydantic_ai.messages import ModelMessage
@@ -24,13 +25,18 @@ from .pulls import Pulls
 from .sandbox import Sandbox
 from .service import Ask, Orchestrator, format_status
 from .store import Store
+from .t2config import FILES, ConfigFolderError, find_config
 from .telegram import Telegram
+from .tradeconfig import check_folder
 
 logger = logging.getLogger("t2hq")
 
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_CONFIG = 2
+
+# This app's own folder: the checkout that holds src/ and examples/.
+APP_DIR = Path(__file__).resolve().parents[2]
 
 
 def _droids(settings: Settings) -> Droids:
@@ -170,6 +176,31 @@ async def _ask(settings: Settings, question: str) -> int:
     return EXIT_OK
 
 
+def _check_config(setting: str | None, directory: str | None) -> int:
+    """Check the folder named on the command line, or else the one T2_CONFIG_DIR names."""
+    try:
+        if directory is None:
+            folder = find_config(APP_DIR, setting)
+        else:
+            folder = find_config(APP_DIR, str(Path(directory).absolute()))
+    except ConfigFolderError as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        return EXIT_CONFIG
+    print(f"Checking {folder.path}")
+    if folder.is_example:
+        print("T2_CONFIG_DIR isn't set, so these are the made-up examples.")
+    if folder.unused:
+        print(f"{folder.unused} exists but isn't used. Set T2_CONFIG_DIR to use it.")
+    problems = check_folder(folder, APP_DIR / "examples")
+    for problem in problems:
+        print(f"  {problem}", file=sys.stderr)
+    if problems:
+        print(f"{len(problems)} to fix.", file=sys.stderr)
+        return EXIT_CONFIG
+    print(f"All {len(FILES)} files are valid.")
+    return EXIT_OK
+
+
 def _digest(settings: Settings) -> int:
     droids = _droids(settings)
     files = droids.advice_files()
@@ -205,6 +236,10 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser(
         "find", help="Look for bugs in the apps and file issues once (run by a timer)"
     )
+    check = commands.add_parser(
+        "check-config", help="Check the stocks, schedules, strategy and thesis files"
+    )
+    check.add_argument("directory", nargs="?", help="The folder (default: T2_CONFIG_DIR)")
     open_pr = commands.add_parser(
         "open-pr", help="Make a t2-3po suggestion's change in a pull request on the droid's repo"
     )
@@ -232,6 +267,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_find(settings))
     if args.command == "ask":
         return asyncio.run(_ask(settings, args.question))
+    if args.command == "check-config":
+        return _check_config(settings.t2_config_dir, args.directory)
     if args.command == "open-pr":
         return asyncio.run(_open_pr(settings, args.suggestion_id))
     return _digest(settings)

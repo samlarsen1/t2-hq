@@ -39,6 +39,9 @@ class Settings(BaseSettings):
 
     # The deployed droids sit side by side with this app.
     apps_dir: Path = Path("..")
+    # The folder with the operator's stocks, schedules, strategy and thesis (t2config.py). A
+    # relative path starts at this app's own folder. Not set: the made-up examples.
+    t2_config_dir: str | None = None
     # This app's own state: the SQLite database and dry-run reports.
     state_dir: Path = Path("var")
     # How often to look for new advice and failed runs, in seconds.

@@ -1,0 +1,103 @@
+# EXAMPLE: made-up numbers, not advice. Copy to t2-config/strategy.yaml and put in your own.
+#
+# `buy` is read by t2-d2 and `sell` by t2-k2. Nothing is shared between them, because settings that
+# look alike are calculated differently (see README.md). Percentages are written as 5.0 for 5%.
+
+buy:
+  # Ways of buying. Each stock in stocks.yaml names one. Keep these four names: t2-3po knows them.
+  modes:
+    deep_value:
+      description: Buys only after a long slide, and looks once a week
+      trigger: long_term_downtrend       # the other modes use the default, daily_dip
+      # Any one of these three is enough. Leave one out to turn it off.
+      max_pct_above_52w_low: 1.0         # this close to the lowest close of the last year
+      min_quarter_change_pct: -25.0      # or fell this much in a quarter
+      min_half_year_change_pct: -40.0    # or in half a year
+      trade_weekday: tuesday
+      trade_sessions: [weekly_check]     # names from schedules.yaml
+      require_rising_trend_sma: false    # every other mode needs a rising long-term average
+      max_position_increase_pct: 2.0
+      max_cash_deploy_pct: 2.0
+      max_portfolio_weight_pct: 4.0
+      order_type: limit
+      limit_discount_pct: 1.5
+      min_trade_gbp: 5.0
+
+    mild:
+      description: Buys a little, on a clear fall over both a day and a month
+      min_daily_dip_pct: -5.0
+      min_weekly_dip_pct: -6.0
+      require_both_timeframes: true
+      max_position_increase_pct: 2.0
+      max_cash_deploy_pct: 2.0
+      max_portfolio_weight_pct: 5.0      # never buy more of a stock above this share of the total
+      order_type: limit                  # limit | market
+      limit_discount_pct: 1.0            # how far below the current price to bid
+      min_trade_gbp: 5.0
+
+    moderate:
+      description: Buys on smaller falls
+      min_daily_dip_pct: -4.0
+      max_position_increase_pct: 4.0
+      max_cash_deploy_pct: 4.0
+      max_portfolio_weight_pct: 6.0
+      order_type: limit
+      limit_discount_pct: 0.8
+      min_trade_gbp: 15.0
+
+    aggressive:
+      description: Buys on small falls, and buys more
+      min_daily_dip_pct: -3.0
+      max_position_increase_pct: 6.0
+      max_cash_deploy_pct: 6.0
+      max_portfolio_weight_pct: 8.0
+      order_type: limit
+      limit_discount_pct: 0.6
+      min_trade_gbp: 25.0
+
+  # Limits that no mode can go beyond
+  global_limits:
+    absolute_max_cash_deploy_pct: 10.0   # of the whole account, in one run
+    min_cash_reserve_gbp: 500.0          # always left in cash
+    min_trade_floor_gbp: 25.0            # raise smaller trades to this; 0 turns it off
+    limit_order_expiry_days: 3           # cancel t2-d2's own unfilled orders after this long
+    max_trades_per_run: 1
+    ticker_cooldown_hours: 168           # wait this long before buying the same stock again
+
+  # How t2-d2 measures a fall, in trading days
+  analysis:
+    daily_lookback_days: 5
+    weekly_lookback_days: 20
+    rsi_max_buy: 45                      # don't buy while the RSI is above this
+    quarter_lookback_days: 63
+    half_year_lookback_days: 126
+    year_lookback_days: 252
+    trend_sma_days: 150                  # the long-term average that must be rising
+    trend_slope_days: 15                 # compared with this many days earlier
+
+sell:
+  # A holding is overbought when at least `min_signals` of the three signals fire. Set a threshold
+  # to null to turn that signal off.
+  overbought:
+    rsi_period: 21
+    rsi_min: 80.0                        # signal 1: RSI at or above this
+    sma_period: 100
+    min_pct_above_sma: 30.0              # signal 2: this far above the average
+    run_up_days: 10
+    min_run_up_pct: 30.0                 # signal 3: rose this much in run_up_days
+    min_signals: 3
+
+  # How much of an overbought holding to sell
+  harvest:
+    min_gain_pct: 50.0                   # only holdings at least this far above what you paid
+    gain_fraction: 0.25                  # sell this share of the gain; 1.0 sells all of it
+    max_position_sell_pct: 10.0          # never more of a holding than this in one run
+    min_order_value: 25.0                # in the account's currency
+    order_type: limit                    # limit | market
+    limit_offset_pct: 0.5                # above (or, if negative, below) the current price
+    time_validity: GOOD_TILL_CANCEL      # DAY | GOOD_TILL_CANCEL
+    order_expiry_days: 14                # cancel t2-k2's own unfilled orders; null never does
+    quantity_decimals: 1
+
+  max_orders_per_run: 1
+  exclude_tickers: []                    # Trading212 codes never to sell, such as KO_US_EQ

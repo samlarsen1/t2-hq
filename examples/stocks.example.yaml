@@ -1,0 +1,49 @@
+# EXAMPLE: made-up choices, not advice. Copy to t2-config/stocks.yaml and put in your own.
+#
+# What t2-d2 may buy, and how. t2-k2 may sell anything you hold, whether or not it is listed here.
+# Each stock's `strategy` is the name of a mode in strategy.yaml.
+
+markets:
+  uk:
+    currency: GBP
+    exchange: LSE
+    tickers:
+      - symbol: ULVR
+        t212_ticker: ULVRl_EQ      # the Trading212 code; London codes end in "l"
+        name: Unilever
+        strategy: mild
+      - symbol: GSK
+        t212_ticker: GSKl_EQ
+        name: GSK
+        strategy: deep_value
+
+  us:
+    currency: USD
+    exchange: NYSE/NASDAQ
+    tickers:
+      - symbol: KO
+        t212_ticker: KO_US_EQ
+        name: Coca-Cola
+        strategy: moderate
+      - symbol: PG
+        t212_ticker: PG_US_EQ
+        name: Procter & Gamble
+        strategy: aggressive
+
+  europe:
+    currency: EUR
+    exchange: Xetra
+    tickers:
+      - symbol: SIE
+        t212_ticker: SIEd_EQ
+        name: Siemens
+        strategy: mild
+
+# Followed, never bought
+watchlist:
+  - symbol: JNJ
+    name: Johnson & Johnson
+
+# Trading212 code -> Yahoo Finance symbol, for a stock whose prices can't be found
+yahoo_symbols: {}
+#  BRK_B_US_EQ: BRK-B

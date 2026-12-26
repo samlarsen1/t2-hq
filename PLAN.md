@@ -689,6 +689,10 @@ the deployed service before step 2.
     7. Weekly Ideator with the host digest.
     8. Deploy runner with its guards. *(in review: `t2-hq` 0.6.0)*
     9. Daily Finder for bugs and small gaps. *(in review)*
+13. **Private configuration** ([#41](https://github.com/samlarsen1/t2-hq/issues/41),
+    [decision 002](docs/decisions/002-private-configuration.md)): the format, examples and check *(in
+    review: `t2-hq` 0.9.0)*; the private `t2-config`; `t2-k2`, `t2-d2` and `t2-3po` read it; `t2-hq`
+    deploys it and opens suggestions there; then switch over.
 
 ### Rolling out step 2
 

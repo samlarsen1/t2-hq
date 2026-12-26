@@ -56,6 +56,9 @@ directory:
 - **The contract lives here.** Change `contract/t2contract.py` (with its tests and
   `CONTRACT.md`), then `bin/t2-contract sync` and commit the copy in every droid. Keep it
   standard-library only and backwards compatible, or bump `CONTRACT_VERSION` and the schema.
+- **Personal configuration never enters this repository.** `examples/` holds made-up values only, and
+  tests use those. A change to the format goes in `tradeconfig.py`, the examples and their README
+  together, then `bin/t2-config sync <app>`. Never loosen "no real orders on examples".
 - **`bin/t2-deploy` must stay safe:** never touch `.env`, never install user units next to a
   droid's system units, never deploy over local changes. Test it against scratch remotes with
   `T2_UNIT_DIR` and `T2_SYSTEMCTL`, not against the real units.
