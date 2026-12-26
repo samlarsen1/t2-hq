@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from private import write_private
 from t2hq.config import Settings
 from t2hq.droids import Droids, ProcessResult
 from t2hq.finder import (
@@ -360,3 +361,21 @@ def test_the_daily_limit_can_only_be_lowered() -> None:
     assert Settings(_env_file=None).finder_daily == 3  # type: ignore[call-arg]
     with pytest.raises(ValidationError):
         Settings(_env_file=None, finder_daily=4)  # type: ignore[call-arg]
+
+
+async def test_private_stocks_are_kept_out_of_issues(setup: Setup) -> None:
+    write_private(setup.apps / "t2-config")
+    setup.finder.droids.config_dir = "../t2-config"
+    setup.finder.droids.home = setup.apps / "t2-hq"
+    setup.findings = [finding(problem="Now and then the ingest skips Unilever plc entries.")]
+    assert await setup.finder.run_once()
+    assert setup.pulls.bodies == []
+
+
+async def test_nothing_is_filed_if_the_private_stocks_cannot_be_read(setup: Setup) -> None:
+    folder = write_private(setup.apps / "t2-config")
+    setup.finder.droids.config_dir = "../t2-config"
+    setup.finder.droids.home = setup.apps / "t2-hq"
+    (folder / "stocks.yaml").write_text("markets: [")
+    assert not await setup.finder.run_once()
+    assert setup.prompts == [] and setup.pulls.bodies == []

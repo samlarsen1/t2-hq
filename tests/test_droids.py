@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 
 import pytest
 
+from private import write_private
 from t2hq.droids import FORBIDDEN_ARGS, DroidError, Droids, run_process
 
 
@@ -139,3 +141,27 @@ async def test_a_timeout_stops_everything_the_command_started(tmp_path: Path) ->
             return
         await asyncio.sleep(0.05)
     pytest.fail("the command's child is still running")
+
+
+def test_reads_the_private_folder_once_it_is_set(droids: Droids, apps: Path) -> None:
+    folder = write_private(apps / "t2-config")
+    assert droids.config_folder() is None  # a folder next door isn't used by itself
+    mine = Droids(apps, droids.state_dir, config_dir="../t2-config", home=apps / "t2-hq")
+    assert set(mine.config("t2-d2")) == {
+        "t2-config/stocks.yaml",
+        "t2-config/strategy.yaml",
+        "t2-config/schedules.yaml",
+    }
+    assert set(mine.config("t2-k2")) == {"t2-config/strategy.yaml"}
+    assert "uk_midday" in mine.sessions()
+
+    (folder / "stocks.yaml").unlink()
+    with pytest.raises(DroidError, match="missing configuration"):
+        mine.config("t2-d2")  # never the droid's own files instead
+
+
+def test_reads_the_examples_of_a_droid_without_files_of_its_own(droids: Droids, apps: Path) -> None:
+    shutil.rmtree(apps / "t2-k2/config")
+    (apps / "t2-k2/examples").mkdir()
+    (apps / "t2-k2/examples/strategy.example.yaml").write_text("sell: {}\n")
+    assert droids.config("t2-k2") == {"examples/strategy.example.yaml": "sell: {}\n"}

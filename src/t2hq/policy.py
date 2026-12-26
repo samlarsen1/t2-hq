@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from enum import IntEnum
 from fnmatch import fnmatchcase
 
+from .t2config import SCHEDULES, STOCKS, STRATEGY, THESIS
+
 
 class Category(IntEnum):
     PATCH = 1
@@ -102,10 +104,13 @@ def _matches(path: str, patterns: Sequence[str]) -> bool:
 
 
 def config_category(path: str) -> Category | None:
-    """The category of a strategy file, or None if it isn't one."""
-    if path.startswith("theses/") or path == "config/strategy.yaml":
+    """The category of a strategy file, or None if it isn't one.
+
+    Both a droid's own files and the ones in ``t2-config``, which have no folder.
+    """
+    if path.startswith("theses/") or path in ("config/strategy.yaml", STRATEGY, THESIS):
         return Category.THESIS
-    if path.startswith("config/"):
+    if path.startswith("config/") or path in (STOCKS, SCHEDULES):
         return Category.CONFIG
     return None
 

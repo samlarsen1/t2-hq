@@ -86,6 +86,8 @@ What is traded, when and why is the operator's own, and lives in one private fol
 copied unchanged into each:
 
 - `T2_CONFIG_DIR` names the folder. A relative path starts at the app's own folder.
+- Deployed, it comes from `~/.config/t2/deploy.conf`: `bin/t2-deploy` writes it into each app's units, and
+  passes it to `render.py` in the environment. Nothing in a deploy opens a `.env` file.
 - Set, with the folder or a needed file missing: exit `2`, naming the path. Never use the examples instead.
 - Not set: use the app's `examples/`, and say so in the log and the run report. `t2-d2` and `t2-k2` place
   no real order on them, whatever other options are given.

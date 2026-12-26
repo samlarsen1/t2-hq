@@ -18,6 +18,8 @@ is in `src/t2hq/tradeconfig.py` and the guide in [`examples/`](../../examples/RE
 
 - **One setting, `T2_CONFIG_DIR`,** relative to the app's own folder, so a timer and a shell agree and
   the same line works in development and deployed. If it is set and wrong, the app stops.
+- **Deployed, the setting is in `deploy.conf`, not in each `.env`.** One line switches every app together,
+  and a deploy never opens a `.env` file.
 - **Not set means the examples, and no real orders.** A new clone works, and can't trade by accident.
   A `t2-config` next door is mentioned, never picked up by itself.
 - **`strategy.yaml` has `buy` and `sell`, and no shared section.** The settings that look shared aren't:

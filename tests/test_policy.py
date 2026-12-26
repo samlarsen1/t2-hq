@@ -17,6 +17,7 @@ from t2hq.policy import (
     Category,
     FileChange,
     approval_reasons,
+    config_category,
     effective,
     labelled,
 )
@@ -103,3 +104,9 @@ def test_settings() -> None:
     for bad in ({"auto_merge": "3"}, {"auto_merge": "all"}, {"auto_merge_repos": "t2-x"}):
         with pytest.raises(ValidationError):
             make(**bad)
+
+
+def test_the_private_configuration_is_the_operators() -> None:
+    assert config_category("stocks.yaml") == config_category("schedules.yaml") == Category.CONFIG
+    assert config_category("strategy.yaml") == config_category("thesis.md") == Category.THESIS
+    assert "t2-config" not in REPOS  # the Builder and the Finder have no business there

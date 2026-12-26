@@ -32,6 +32,8 @@ if [[ -f "$here/fail-$1" ]]; then echo "tests failed" >&2; exit 1; fi
 if [[ "$1" == release ]]; then
   git -C "$T2_SRC/$2" -c user.name=T -c user.email=t@example.com tag -a "$3" -m "$3"
   git -C "$T2_SRC/$2" push -q origin "refs/tags/$3"
+elif [[ "$1" == config ]]; then
+  git -C "$T2_APPS/t2-config" checkout -q --detach "$2"
 else
   git -C "$T2_APPS/$2" fetch -q --tags origin
   git -C "$T2_APPS/$2" checkout -q --detach "$3"
@@ -261,3 +263,67 @@ def test_settings() -> None:
     assert apps("t2-3po, t2-hq") == ["t2-3po", "t2-hq"]
     with pytest.raises(ValidationError, match="t2-x"):
         apps("t2-x")
+
+
+@pytest.fixture
+def private(setup: Setup) -> Path:
+    """t2-config, live at its first commit. Returns the checkout to push changes from."""
+    root = setup.root
+    git("init", "-q", "--bare", "-b", "main", str(root / "remotes/t2-config.git"), cwd=root)
+    git("clone", "-q", str(root / "remotes/t2-config.git"), str(root / "work/t2-config"), cwd=root)
+    work = root / "work/t2-config"
+    git("checkout", "-q", "-B", "main", cwd=work)
+    commit(work, None)
+    git("clone", "-q", str(root / "remotes/t2-config.git"), str(root / "apps/t2-config"), cwd=root)
+    return work
+
+
+def push(work: Path, text: str) -> str:
+    (work / "notes.txt").write_text(text)
+    git("commit", "-q", "-am", text, cwd=work)
+    git("push", "-q", "origin", "main", cwd=work)
+    return git("rev-parse", "HEAD", cwd=work)
+
+
+async def test_a_merged_configuration_goes_live_once(setup: Setup, private: Path) -> None:
+    assert await setup.runner.run_once()
+    assert setup.calls() == []
+    old, new = git("rev-parse", "HEAD", cwd=private), push(private, "two")
+    assert await setup.runner.run_once()
+    assert setup.calls() == [f"config {new}"]
+    [message] = setup.messages()
+    assert f"{new[:7]} is live (was {old[:7]})" in message
+
+    git("checkout", "-q", "--detach", old, cwd=setup.root / "apps/t2-config")  # going back holds
+    assert await setup.runner.run_once()
+    assert len(setup.calls()) == 1
+
+
+async def test_a_refused_configuration_is_reported_once(setup: Setup, private: Path) -> None:
+    (setup.root / "bin/fail-config").touch()
+    push(private, "two")
+    assert await setup.runner.run_once()
+    assert await setup.runner.run_once()
+    assert len(setup.calls()) == 1
+    [message] = setup.messages()
+    assert "isn't live" in message and "tests failed" in message
+
+
+@pytest.mark.parametrize("droid", ["t2-d2", "t2-k2", "t2-3po"])
+async def test_the_configuration_waits_for_a_droids_run(
+    setup: Setup, private: Path, droid: str
+) -> None:
+    push(private, "two")
+    lock = setup.root / f"locks/{droid}.run.lock"
+    with lock.open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        assert await setup.runner.run_once()
+        assert setup.calls() == []
+    soon = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+    prefix = {"t2-d2": "t2d2-x", "t2-k2": "t2k2", "t2-3po": "t2-3po"}[droid]
+    setup.droids.rows = [{"timer": f"{prefix}.timer", "next": soon, "last": None}]
+    assert await setup.runner.run_once()
+    assert setup.calls() == []
+    setup.droids.rows = []
+    assert await setup.runner.run_once()
+    assert len(setup.calls()) == 1

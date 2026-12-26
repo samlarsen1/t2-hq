@@ -8,9 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from t2hq.cli import APP_DIR, _check_config
+from private import write_private
+from t2hq.cli import _check_config
 from t2hq.t2config import FILES, ConfigFolder, find_config
-from t2hq.tradeconfig import check_folder
+from t2hq.tradeconfig import APP_DIR, check_folder, main
 
 EXAMPLES = APP_DIR / "examples"
 
@@ -18,16 +19,7 @@ EXAMPLES = APP_DIR / "examples"
 @pytest.fixture
 def folder(tmp_path: Path) -> ConfigFolder:
     """A configuration of the operator's own: the examples, each with one thing changed."""
-    example = ConfigFolder(EXAMPLES, is_example=True)
-    path = tmp_path / "t2-config"
-    path.mkdir()
-    for name in FILES:
-        shutil.copy(example.file(name), path / name)
-    mine = ConfigFolder(path, is_example=False)
-    _edit(mine, "stocks.yaml", "name: Unilever", "name: Unilever plc")
-    _edit(mine, "strategy.yaml", "min_daily_dip_pct: -5.0", "min_daily_dip_pct: -4.5")
-    _edit(mine, "thesis.md", "ten years", "nine years")
-    return mine
+    return ConfigFolder(write_private(tmp_path / "t2-config"), is_example=False)
 
 
 def _edit(folder: ConfigFolder, name: str, old: str, new: str) -> None:
@@ -147,3 +139,11 @@ def test_the_copies_are_kept_the_same(tmp_path: Path) -> None:
     assert after.returncode == 1
     assert "DIFFER t2-k2: examples/stocks.example.yaml" in after.stderr
     assert _t2_config(tmp_path, "sync").returncode == 2
+
+
+def test_the_deploy_check_agrees(folder: ConfigFolder, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([str(folder.path)]) == 0
+    _edit(folder, "stocks.yaml", "strategy: mild", "strategy: mlid")
+    assert main([str(folder.path)]) == 2
+    assert "uses the mode 'mlid'" in capsys.readouterr().err
+    assert main([str(folder.path / "missing")]) == 2
