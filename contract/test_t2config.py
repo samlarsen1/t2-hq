@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -65,3 +67,32 @@ def test_only_the_files_an_app_needs_must_be_there(app: Path, tmp_path: Path) ->
 def test_only_known_files_can_be_asked_for(app: Path) -> None:
     with pytest.raises(ValueError):
         c.find_config(app, None).file("../.env")
+
+
+def _commit_all(path: Path) -> None:
+    """Make the folder a repository, whatever repository a Git hook is running these tests for."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    git = ["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "x"]):
+        subprocess.run([*git, *args], check=True, env=env)
+
+
+def test_another_repositorys_commit_is_never_reported(
+    app: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _commit_all(tmp_path)  # the folder is inside this one, but isn't a repository itself
+    folder = c.find_config(app, "../t2-config")
+    assert folder.summary()["commit"] is None
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / ".git"))  # as in a Git hook
+    assert folder.summary()["commit"] is None
+
+
+def test_a_report_names_the_commit_but_not_the_place(app: Path) -> None:
+    folder = c.find_config(app, "../t2-config")
+    assert folder.summary() == {"folder": "t2-config", "example": False, "commit": None}
+    _commit_all(folder.path)
+    commit = str(folder.summary()["commit"])
+    assert len(commit) >= 7 and "dirty" not in commit
+    folder.file(c.STOCKS).write_text("changed")
+    assert folder.summary()["commit"] == f"{commit}-dirty"
+    assert c.find_config(app, None).summary()["example"] is True

@@ -89,6 +89,7 @@ copied unchanged into each:
 - Set, with the folder or a needed file missing: exit `2`, naming the path. Never use the examples instead.
 - Not set: use the app's `examples/`, and say so in the log and the run report. `t2-d2` and `t2-k2` place
   no real order on them, whatever other options are given.
+- Each run report records `summary()`: the folder's name, whether it is the examples, and its Git commit.
 - Nothing from the folder goes into a public issue, pull request, commit or test.
 
 The droids adopt this one at a time ([#41](https://github.com/samlarsen1/t2-hq/issues/41)); `bin/t2-config
