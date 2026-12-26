@@ -1,0 +1,45 @@
+# EXAMPLE: made-up choices, not advice. Copy to t2-config/schedules.yaml and put in your own.
+#
+# When t2-d2 runs. `schedule` is systemd's OnCalendar format, with the market's own time zone, so
+# clock changes need no attention. Session names use a-z, 0-9 and _.
+#   action: trade (place orders) | analyse (decide, order nothing) | report (summary only)
+
+sessions:
+  uk_midday:
+    schedule: "Mon..Fri 12:00 Europe/London"
+    description: Middle of the London day
+    markets: [uk, europe]
+    action: trade
+
+  us_midday:
+    schedule: "Mon..Fri 12:30 America/New_York"
+    description: Middle of the New York day
+    markets: [us]
+    action: trade
+
+  weekly_check:
+    schedule: "Tue 15:00 Europe/London"
+    description: Weekly look for long slides, while every market is open
+    markets: [uk, europe, us]
+    strategies: [deep_value]       # only stocks on these modes; leave out for all of them
+    action: trade
+
+  evening_report:
+    schedule: "Mon..Fri 18:00 America/New_York"
+    description: Summary after New York closes
+    enabled: false                 # no timer is made for it
+    markets: [uk, europe, us]
+    action: report
+
+# No trading on these days. A session is skipped if any of its markets is closed. Keep the quotes:
+# a date without them is refused.
+blackout_dates:
+  uk:
+    - "2027-01-01"  # New Year's Day
+    - "2027-03-26"  # Good Friday
+  us:
+    - "2027-01-01"  # New Year's Day
+    - "2027-07-05"  # Independence Day (observed)
+  europe:
+    - "2027-01-01"  # New Year's Day
+    - "2027-03-26"  # Good Friday

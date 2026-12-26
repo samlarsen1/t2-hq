@@ -28,6 +28,8 @@ for repo in t2-hq t2-d2 t2-k2 t2-bb8 t2-3po t2-r2 t2-core; do git clone "git@git
 - [ARCHITECTURE.md](ARCHITECTURE.md): diagrams of how the pieces fit together.
 - [PLAN.md](PLAN.md): the design, the work to get there in order, and the decisions made so far.
 - [CONTRACT.md](CONTRACT.md): what every droid does at the edges: run reports, exit codes, locks.
+- [examples](examples/README.md): your own stocks, schedules, strategy and thesis, and how to keep them
+  private.
 - [docs/decisions](docs/decisions/README.md): decisions between options, one file each.
 
 ## Tools
@@ -42,6 +44,8 @@ bin/t2-deploy pending                # what is merged or released but not deploy
 bin/t2-deploy undeploy t2-k2         # remove the units; keeps .env and var/
 
 bin/t2-contract check                # every droid's t2contract.py matches contract/
+bin/t2-config check                  # every app's copy of the example configuration matches examples/
+uv run t2-hq check-config ../t2-config   # your own stocks, schedules, strategy and thesis are valid
 ```
 
 Run `bin/t2-deploy` with no arguments for the full usage.

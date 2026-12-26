@@ -78,6 +78,22 @@ it. A lock is released when its process exits, however it exits.
   `3`. Droids hold it only while they use the account: `t2-d2` for a session, `t2-k2` for a
   harvest, `t2-bb8` for its two requests, `t2-3po` while fetching the portfolio, `t2-r2` while reading order history.
 
+## Configuration
+
+What is traded, when and why is the operator's own, and lives in one private folder: `stocks.yaml`,
+`schedules.yaml`, `strategy.yaml` and `thesis.md`. See [`examples/`](examples/README.md). `t2-d2`, `t2-k2`,
+`t2-3po` and `t2-hq` find it with [`contract/t2config.py`](contract/t2config.py), standard library only and
+copied unchanged into each:
+
+- `T2_CONFIG_DIR` names the folder. A relative path starts at the app's own folder.
+- Set, with the folder or a needed file missing: exit `2`, naming the path. Never use the examples instead.
+- Not set: use the app's `examples/`, and say so in the log and the run report. `t2-d2` and `t2-k2` place
+  no real order on them, whatever other options are given.
+- Nothing from the folder goes into a public issue, pull request, commit or test.
+
+The droids adopt this one at a time ([#41](https://github.com/samlarsen1/t2-hq/issues/41)); `bin/t2-config
+check` shows which have.
+
 ## Deployment
 
 Each droid ships systemd unit templates in `deploy/systemd/`, with `@APP_DIR@` for the deployed

@@ -70,6 +70,7 @@ _GUARDED = (
     "contract/*",
     "deploy/*",
     "*t2contract.py",
+    "*t2config.py",
     "*client.py",
     "*t212.py",
     # t2-hq: what decides, builds, deploys, or limits the assistant
@@ -85,6 +86,7 @@ _GUARDED = (
     "src/t2hq/prs.py",
     "src/t2hq/pulls.py",
     "src/t2hq/sandbox.py",
+    "src/t2hq/tradeconfig.py",
 )
 
 

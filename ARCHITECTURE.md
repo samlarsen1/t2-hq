@@ -155,3 +155,7 @@ flowchart LR
 
 Deployed apps sit side by side, so `t2-3po` reads `../t2-d2/config/` and `../t2-k2/config/`: the
 configuration that is actually running, not a development branch.
+
+That configuration is moving to one private folder beside the apps, `t2-config`, which each app finds
+through `T2_CONFIG_DIR` ([decision 002](docs/decisions/002-private-configuration.md)). The droids still
+read their own files until each has moved.
