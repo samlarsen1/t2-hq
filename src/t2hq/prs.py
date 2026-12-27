@@ -19,7 +19,7 @@ from typing import Any
 
 from .configedit import Change, EditError, apply_change
 from .droids import DroidError, Droids, Runner, run_process
-from .policy import Category, config_category, raised
+from .policy import config_category
 from .t2config import FILES, STOCKS, STRATEGY, USUAL_NAME, ConfigFolder
 from .tradeconfig import APP_DIR, check_folder
 
@@ -158,17 +158,6 @@ class PullRequests:
         await self._git(repo, "clean", "-fdq")
         return repo
 
-    @staticmethod
-    def _raise_version(path: Path) -> None:
-        """t2-config only goes live with a new version. One without versions is left alone."""
-        try:
-            version = raised(path.read_text(encoding="utf-8").strip(), Category.FEATURE)
-        except FileNotFoundError:
-            return
-        except ValueError:
-            raise PullRequestError("t2-config's VERSION isn't a version like 1.2.3") from None
-        path.write_text(f"{version}\n", encoding="utf-8")
-
     async def _check_private(self, slug: str) -> None:
         argv = [self.gh, "repo", "view", slug, "--json", "isPrivate", "--jq", ".isPrivate"]
         if await self._cmd(argv, self.repos_dir) != "true":
@@ -239,8 +228,7 @@ class PullRequests:
                 problems = check_folder(ConfigFolder(repo, is_example=False), APP_DIR / "examples")
                 if problems:
                     raise PullRequestError(f"it would make t2-config invalid: {problems[0]}")
-                self._raise_version(repo / "VERSION")
-            await self._git(repo, "add", "--all")
+            await self._git(repo, "add", change.file)
             message = f"{title}\n\nSuggested by t2-3po ({suggestion_id}); accepted via t2-hq."
             await self._git(repo, "commit", "--quiet", "-m", message)
             await self._git(

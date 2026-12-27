@@ -30,13 +30,13 @@ directory:
   through `configedit.py`, whose every edit is verified against the parsed YAML. Only the
   Open PR button or `t2-hq open-pr` starts it: never give the agent a tool that pushes or opens
   pull requests, and never let model output reach a file or a git command.
-- **Only merged version bumps deploy themselves.** `autodeploy.py` runs `bin/t2-deploy` from its own
+- **Merged changes release and deploy themselves.** `autodeploy.py` runs `bin/t2-deploy` from its own
   timer, with no model involved. Keep its guards (run times, run lock, one try per version,
   `factory:paused`), and never give the agent a tool that releases or deploys.
-- **Only a new version is deployed, in every T2 repository.** A pull request that changes what gets
-  deployed raises the version itself: `pyproject.toml`, or `VERSION` in `t2-config`.
-  `.github/workflows/version.yml` checks it. Change that file here first, together with
-  `policy.gets_deployed`, then copy it unchanged to the other repositories. Never skip or loosen it.
+- **Never write a full version in a file.** `versions.py` counts the last number from the release tags,
+  after the merge. A pull request raises the first two, in `VERSION`, only for a feature or a breaking
+  change. A repository that still has a version in `pyproject.toml` works the same: its last number is
+  ignored.
 - **`policy.py` decides what the factory does alone.** Categories 3 to 5 always wait for the operator's
   merge; never add a setting that changes that. A new module that guards something goes in its
   `_GUARDED` list. The Builder (`builder.py`) builds only issues from the operator's login (their own,

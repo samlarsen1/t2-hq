@@ -91,7 +91,7 @@ sequenceDiagram
     S->>H: "open a PR for 1 and 3", or a question
     H->>G: pull request with the YAML change
     S->>G: review and merge
-    Note over R,G: The change takes effect at the next deploy,<br/>which follows a merged version bump.
+    Note over R,G: The change takes effect at the next deploy,<br/>which follows the merge.
 ```
 
 ## The build loop
@@ -109,7 +109,7 @@ flowchart LR
     advice["t2-3po suggestion<br/>(category 4 or 5)"] -->|"operator presses Open PR"| pr
     pr -->|"1 and 2, if AUTO_MERGE allows"| main["main"]
     pr -->|"everything else: operator merges"| main
-    main -->|"version bump"| deploy["deploy runner"]
+    main -->|"merge"| deploy["deploy runner"]
 ```
 
 The rules are code, in `src/t2hq/policy.py`, and judge what a pull request changes as well as its

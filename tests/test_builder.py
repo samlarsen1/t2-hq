@@ -15,7 +15,7 @@ import pytest
 
 from t2hq.builder import Builder, Issue, find_claude, problem, wants_building
 from t2hq.droids import DroidError, Droids, ProcessResult, run_process
-from t2hq.policy import REPOS, TRADING_REPOS, Category, raised
+from t2hq.policy import REPOS, TRADING_REPOS, Category
 from t2hq.pulls import Pulls, PullsError
 from t2hq.sandbox import Sandbox
 from test_deploy_pending import git
@@ -227,7 +227,7 @@ async def test_an_improvement_is_built_checked_and_merged(setup: Setup) -> None:
 
     branch = f"task/issue-{number}-tidy-the-ledger"
     assert setup.show("t2-r2", branch, "src/a.py") == "two 2"  # the second round's
-    assert 'version = "1.2.4"' in setup.show("t2-r2", branch, "pyproject.toml")
+    assert 'version = "1.2.3"' in setup.show("t2-r2", branch, "pyproject.toml")
     assert "changed" in setup.show("t2-r2", branch, "uv.lock")
     assert "FAILED test_x" in setup.prompts[1] and "FAILED" not in setup.prompts[0]
     assert setup.pulls.labels(number) >= {"in-review"}
@@ -363,7 +363,7 @@ async def test_vulnerable_packages_are_upgraded(setup: Setup) -> None:
     assert "uv lock --quiet --upgrade-package lib" in setup.sandbox.scripts
     pull = setup.pulls.pulls["1"]
     assert pull["title"] == "Upgrade lib to fix known vulnerabilities"
-    assert 'version = "1.2.4"' in setup.show("t2-hq", pull["branch"], "pyproject.toml")
+    assert 'version = "1.2.3"' in setup.show("t2-hq", pull["branch"], "pyproject.toml")
     assert "CVE-1" in setup.pulls.bodies[0] and "CVE-2" not in setup.pulls.bodies[0]
     assert "CVE-2" in setup.messages()[0] and not setup.prompts
     scans = len(setup.sandbox.scripts)
@@ -416,9 +416,26 @@ async def test_a_strangers_issue_never_reaches_claude(setup: Setup) -> None:
     assert not setup.prompts and len(setup.messages()) == 1
 
 
-def test_versions() -> None:
-    assert raised("1.2.9", Category.PATCH) == "1.2.10"
-    assert raised("1.2.9", Category.FEATURE) == "1.3.0"
+@pytest.mark.parametrize(
+    ("label", "version"), [("cat:2-improvement", "1.9"), ("cat:3-feature", "1.10")]
+)
+async def test_only_a_feature_raises_a_version_file(setup: Setup, label: str, version: str) -> None:
+    work = setup.root / "seed/t2-r2"
+    (work / "VERSION").write_text("1.9\n")
+    git("add", ".", cwd=work)
+    git("commit", "-q", "-m", "version", cwd=work)
+    git("push", "-q", str(setup.root / "remotes/owner/t2-r2.git"), "main", cwd=work)
+
+    def write(tree: Path) -> None:
+        (tree / "src/a.py").write_text("two\n")
+        (tree / "VERSION").write_text("7.0\n")  # what the model says doesn't matter
+
+    setup.write = write
+    setup.pulls.issue(label, "accepted", "repo:t2-r2")
+    assert await setup.make().run_once()
+    branch = setup.pulls.pulls["1"]["branch"]
+    assert setup.show("t2-r2", branch, "VERSION") == version
+    assert 'version = "1.2.3"' in setup.show("t2-r2", branch, "pyproject.toml")
 
 
 def test_finds_claude_under_a_version_manager(

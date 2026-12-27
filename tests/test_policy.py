@@ -19,7 +19,6 @@ from t2hq.policy import (
     approval_reasons,
     config_category,
     effective,
-    gets_deployed,
     labelled,
     pinned_update,
 )
@@ -165,10 +164,3 @@ def test_checked_pins_only_unlock_workflows() -> None:
     assert "guarded" in found("bin/t2-deploy")[0]
     assert "guarded" in found(".github/CODEOWNERS")[0]
     assert found(WORKFLOW, "t2-d2") == ["automatic merging is off for t2-d2"]
-
-
-def test_what_gets_deployed() -> None:
-    for path in ("src/a.py", "uv.lock", "bin/x", "thesis.md", "stocks.yaml", "src/a/prompt.md"):
-        assert gets_deployed(path)
-    for path in ("README.md", "tests/test_a.py", "packages/a/tests/b.py", WORKFLOW, "docs/a.md"):
-        assert not gets_deployed(path)

@@ -91,14 +91,6 @@ in its systemd unit is used.
    done
    ```
 
-   Then start its versions, and add the check that every change raises them:
-
-   ```bash
-   echo 1.0.0 > t2-config/VERSION
-   mkdir -p t2-config/.github/workflows
-   cp t2-hq/.github/workflows/version.yml t2-config/.github/workflows/
-   ```
-
 4. Replace the made-up stocks, times, numbers and thesis with your own. Add the next year's market
    holidays to `schedules.yaml`.
 5. Check the files. From `t2-hq`:
@@ -122,26 +114,21 @@ in its systemd unit is used.
 
 ## Changing it
 
-Make each change on a branch, raise the number in `VERSION`, run `check-config`, and merge a pull request,
-so there is a reason and a way back.
+Make each change on a branch, run `check-config`, and merge a pull request, so there is a reason and a
+way back. An accepted `t2-3po` suggestion arrives as a pull request there too, once `T2_CONFIG_DIR` is
+set and only while GitHub says the repository is private. You always do the merging: nothing in T2 merges
+a change to `t2-config`.
 
-**Only a new version goes live.** Raise the first number if an app has to be updated first, the second if
-what is traded, when, or by which rule changes, and the third for anything smaller. A change to
-`README.md` alone doesn't need one. If you forget, the pull request's `New version` check fails, and if
-you merge it anyway, the version in use stays and the bot tells you. GitHub can only block the merge
-itself on a private repository with a paid plan.
-
-An accepted `t2-3po` suggestion arrives as a pull request there too, with its version raised, once
-`T2_CONFIG_DIR` is set and only while GitHub says the repository is private. You always do the merging:
-nothing in T2 merges a change to `t2-config`.
+Each change that goes live is tagged with a version, such as `v1.0.3`. The last number counts itself. To
+start a new series after a bigger change, put its first two numbers in a file named `VERSION`, such as `1.1`.
+Without that file, the versions start at `v1.0.0`.
 
 Once merged, a change goes live by itself within about 10 minutes, or later if a droid is running or
 about to. It is checked first, by `t2-hq` and by the code of each droid that trades. If a check fails, the
 previous version stays live. The bot tells you either way. A changed schedule changes the timers too.
 
-To go back, run `bin/t2-deploy config <commit>` with an earlier commit, or merge a pull request that undoes
-the change and raises the version again: a lower one doesn't go live.
-Without the deploy runner, run `bin/t2-deploy config` after each merge, away from the droids' runs.
+To go back, revert the pull request, or run `bin/t2-deploy config <version>` with an earlier one. Without
+the deploy runner, run `bin/t2-deploy config` after each merge, away from the droids' runs.
 
 ## Keeping it private
 

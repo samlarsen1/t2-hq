@@ -2,9 +2,10 @@
 # t2-deploy: test, release, deploy and inspect the T2 droids.
 #
 #   t2-deploy check    <droid>          run the droid's tests in $T2_SRC
-#   t2-deploy release  <droid> <vX.Y.Z> tag a clean, tested, pushed main and push the tag
+#   t2-deploy release  <droid> [vX.Y.Z] tag a clean, tested, pushed main with its next version:
+#                                       the series in VERSION, counted on from the release tags
 #   t2-deploy deploy   <droid> [tag]    check out a tag in $T2_APPS and install its systemd units
-#   t2-deploy config   [commit]         check t2-config's merged main and make it live in $T2_APPS
+#   t2-deploy config   [version]        check t2-config's merged main and make it live in $T2_APPS
 #   t2-deploy units                     write the deployed apps' systemd units again, after changing
 #                                       T2_CONFIG_DIR; restarts a service only if its unit changed
 #   t2-deploy undeploy <droid>          stop and remove the droid's units (keeps .env and var/)
@@ -50,7 +51,7 @@ die() { echo "t2-deploy: $*" >&2; exit 1; }
 info() { echo "==> $*"; }
 
 usage() {
-  sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 2
 }
 
@@ -68,14 +69,6 @@ unit_prefix() {
   esac
 }
 
-# The pyproject.toml whose version is the droid's release version.
-version_file() {
-  case "$1" in
-    t2-d2) echo "services/scheduler/pyproject.toml" ;;
-    *) echo "pyproject.toml" ;;
-  esac
-}
-
 # t2-d2 is a uv workspace; its console script lives in a member package.
 uv_args() {
   case "$1" in
@@ -88,19 +81,8 @@ require_apps() {
   [[ -n "${T2_APPS:-}" ]] || die "set T2_APPS (the deployed apps directory), in the environment or $CONF"
 }
 
-project_version() {
-  python3 - "$1" <<'PY'
-import sys, tomllib
-with open(sys.argv[1], "rb") as handle:
-    print(tomllib.load(handle)["project"]["version"])
-PY
-}
-
-# The same, from a pyproject.toml on standard input.
-toml_version() {
-  python3 -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["project"]["version"])' \
-    2>/dev/null
-}
+# "<latest release> <next version>" of a checkout at a commit, with - for none
+plan_version() { python3 "$HQ/src/t2hq/versions.py" "$1" "$2"; }
 
 cmd_check() {
   local droid="$1" repo="$T2_SRC/$1"
@@ -111,8 +93,7 @@ cmd_check() {
 }
 
 cmd_release() {
-  local droid="$1" tag="$2" repo="$T2_SRC/$1"
-  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "tag must look like v1.2.3"
+  local droid="$1" tag="${2:-}" repo="$T2_SRC/$1"
   [[ -d "$repo/.git" ]] || die "no checkout at $repo"
   local branch
   branch="$(git -C "$repo" symbolic-ref --short -q HEAD || true)"
@@ -122,12 +103,12 @@ cmd_release() {
   git -C "$repo" fetch -q origin main --tags
   [[ "$(git -C "$repo" rev-parse HEAD)" == "$(git -C "$repo" rev-parse origin/main)" ]] \
     || die "$droid: local main differs from origin/main; pull or push first"
-  git -C "$repo" rev-parse -q --verify "refs/tags/$tag" >/dev/null \
-    && die "$droid: tag $tag already exists"
-  local version
-  version="$(project_version "$repo/$(version_file "$droid")")"
-  [[ "v$version" == "$tag" ]] \
-    || die "$droid: $(version_file "$droid") says version $version, not ${tag#v}; bump it first"
+  local planned released next
+  planned="$(plan_version "$repo" HEAD)" || die "$droid: can't tell its next version"
+  read -r released next <<<"$planned"
+  [[ "$next" != - ]] || die "$droid: nothing to release since $released"
+  [[ -z "$tag" || "$tag" == "$next" ]] || die "$droid: the next version is $next, not $tag"
+  tag="$next"
   cmd_check "$droid"
   info "tagging $droid $tag"
   git -C "$repo" tag -a "$tag" -m "$droid $tag"
@@ -201,13 +182,12 @@ check_config_dir() {
     || die "T2_CONFIG_DIR=$T2_CONFIG_DIR isn't a folder, starting at $app; run: $0 config"
 }
 
-# Name the configuration folder in the app's services. It takes precedence over the app's .env.
-name_config() {
-  local droid="$1" out="$2" service line
-  [[ -n "$T2_CONFIG_DIR" ]] && reads_config "$droid" || return 0
-  line="Environment=\"T2_CONFIG_DIR=${T2_CONFIG_DIR//%/%%}\""
+# Set a variable in the app's services. It takes precedence over the app's .env.
+name_setting() {
+  local out="$1" name="$2" value="$3" service line
+  line="Environment=\"$name=${value//%/%%}\""
   for service in "$out"/*.service; do
-    [[ -e "$service" ]] && ! grep -q '^Environment="*T2_CONFIG_DIR=' "$service" || continue
+    [[ -e "$service" ]] && ! grep -q "^Environment=\"*$name=" "$service" || continue
     LINE="$line" awk '{ print } $0 == "[Service]" { print ENVIRON["LINE"] }' "$service" \
       >"$service.new"
     mv "$service.new" "$service"
@@ -222,7 +202,13 @@ install_units() {
   tmp="$(mktemp -d)"
   CLEANUP+=("$tmp")
   render_units "$app" "$tmp"
-  name_config "$droid" "$tmp"
+  if [[ -n "$T2_CONFIG_DIR" ]] && reads_config "$droid"; then
+    name_setting "$tmp" T2_CONFIG_DIR "$T2_CONFIG_DIR"
+  fi
+  # What the app's run reports give as its version: the last number is only in the tag.
+  local version
+  version="$(git -C "$app" describe --tags --exact-match 2>/dev/null || true)"
+  [[ -z "$version" ]] || name_setting "$tmp" T2_VERSION "${version#v}"
   mkdir -p "$UNIT_DIR"
 
   # Remove units this version no longer has, such as a session dropped from a schedule.
@@ -271,7 +257,7 @@ cmd_deploy() {
   url="$(git -C "$repo" remote get-url origin)"
   if [[ -z "$tag" ]]; then
     tag="$(latest_tag "$url")"
-    [[ -n "$tag" ]] || die "$droid has no release tags; run: $0 release $droid vX.Y.Z"
+    [[ -n "$tag" ]] || die "$droid has no release tags; run: $0 release $droid"
   fi
 
   check_no_system_units "$droid"
@@ -438,7 +424,7 @@ cmd_status() {
     fi
   done
   if [[ -d "$T2_APPS/t2-config/.git" ]]; then
-    printf '%-7s %-9s %s\n' "t2-config" "$(git -C "$T2_APPS/t2-config" rev-parse --short HEAD)" \
+    printf '%-7s %-9s %s\n' "t2-config" "$(git -C "$T2_APPS/t2-config" describe --tags --always)" \
       "T2_CONFIG_DIR=${T2_CONFIG_DIR:-(not set: the apps use their own files)}"
   fi
   echo
@@ -455,7 +441,7 @@ cmd_status() {
 # What each droid still needs, with the command for it. Exits 1 if a droid couldn't be checked.
 cmd_pending() {
   require_apps
-  local droid repo app url tag main deployed ahead failed=0
+  local droid repo app planned tag next deployed failed=0
   for droid in "${DROIDS[@]}"; do
     repo="$T2_SRC/$droid" app="$T2_APPS/$droid"
     if [[ ! -e "$repo/.git" ]] || ! git -C "$repo" fetch -q --tags origin main 2>/dev/null; then
@@ -463,27 +449,21 @@ cmd_pending() {
       failed=1
       continue
     fi
-    url="$(git -C "$repo" remote get-url origin)"
-    if ! tag="$(latest_tag "$url")" \
-      || ! main="v$(git -C "$repo" show "origin/main:$(version_file "$droid")" | toml_version)"; then
+    if ! planned="$(plan_version "$repo" origin/main 2>/dev/null)"; then
       printf '%-7s %s\n' "$droid" "couldn't read its versions"
       failed=1
       continue
     fi
+    read -r tag next <<<"$planned"
     deployed="$(git -C "$app" describe --tags --always 2>/dev/null || true)"
 
-    if [[ "$main" != "$tag" && "$(printf '%s\n' "$main" "$tag" | sort -V | tail -n 1)" == "$main" ]]; then
-      printf '%-7s %s\n' "$droid" "$main is merged, not released: t2-deploy release $droid $main"
+    if [[ "$next" != - ]]; then
+      printf '%-7s %s\n' "$droid" "$next is merged, not released: t2-deploy release $droid"
     elif [[ "$deployed" != "$tag" ]]; then
       printf '%-7s %s\n' "$droid" \
         "$tag is released, ${deployed:-nothing} is deployed: t2-deploy deploy $droid $tag"
     else
-      ahead="$(git -C "$repo" rev-list --count --no-merges "refs/tags/$tag..origin/main")"
-      if [[ "$ahead" -gt 0 ]]; then
-        printf '%-7s %s\n' "$droid" "up to date ($tag); $ahead commit(s) on main without a version bump"
-      else
-        printf '%-7s %s\n' "$droid" "up to date ($tag)"
-      fi
+      printf '%-7s %s\n' "$droid" "up to date ($tag)"
     fi
   done
   return "$failed"
@@ -494,7 +474,7 @@ command="$1"
 shift
 case "$command" in
   check) [[ $# -eq 1 ]] || usage; known_droid "$1"; cmd_check "$1" ;;
-  release) [[ $# -eq 2 ]] || usage; known_droid "$1"; cmd_release "$1" "$2" ;;
+  release) [[ $# -ge 1 && $# -le 2 ]] || usage; known_droid "$1"; cmd_release "$@" ;;
   deploy) [[ $# -ge 1 && $# -le 2 ]] || usage; known_droid "$1"; cmd_deploy "$@" ;;
   config) [[ $# -le 1 ]] || usage; cmd_config "$@" ;;
   units) [[ $# -eq 0 ]] || usage; cmd_units ;;

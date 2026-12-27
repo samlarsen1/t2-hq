@@ -44,10 +44,10 @@ from .policy import (
     effective,
     labelled,
     pinned_update,
-    raised,
 )
 from .pulls import Pulls, PullsError, checks_passed
 from .sandbox import Sandbox, SandboxError
+from .versions import FILE, VersionError, project_series, series
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +87,7 @@ style. Add or update tests, and the documents that describe what you change.
 - Only this directory's CLAUDE.md describes this repository. Ignore any from a directory above it.
 - You can only read and edit files here. You can't run anything. The checks (ruff, mypy, pytest and
   the repository's hooks) run after you finish, and you get their output if they fail.
-- Leave the version, uv.lock and .github/ alone. The version is raised for you.
+- Leave the version, uv.lock and .github/ alone. The version is taken care of.
 - Never write a .env file, a key, a personal name, a home directory path or an account value. The
   repository is public.
 - This is {category}. {scope}
@@ -234,19 +234,31 @@ class Workspace:
     def version_file(self) -> str:
         return "services/scheduler/pyproject.toml" if self.repo == "t2-d2" else "pyproject.toml"
 
-    async def raise_version(self, category: Category) -> str:
-        """One step up from main's version, whatever the file says now."""
-        main = await self.git("show", f"refs/remotes/origin/main:{self.version_file}")
-        path = self.tree / self.version_file
+    async def set_series(self, category: Category) -> None:
+        """A feature starts a new minor version. For the rest, the version stays as main has it.
+
+        The last number is counted from the release tags, after the merge (``versions``).
+        """
+        ref = "refs/remotes/origin/main"
+        versioned = bool((await self.git("ls-tree", "--name-only", ref, FILE)).strip())
+        name = FILE if versioned else self.version_file
+        main = await self.git("show", f"{ref}:{name}")
+        path = self.tree / name
         try:
-            version = raised(str(tomllib.loads(main)["project"]["version"]), category)
+            major, minor = series(main) if versioned else project_series(main)
+            if versioned:
+                feature = category >= Category.FEATURE
+                path.write_text(f"{major}.{minor + 1}\n" if feature else main, "utf-8")
+                return
+            version = f"{major}.{minor + 1}.0"
+            if category < Category.FEATURE:
+                version = str(tomllib.loads(main)["project"]["version"])
             text, count = VERSION_LINE.subn(f'version = "{version}"', path.read_text("utf-8"), 1)
-        except (OSError, ValueError, KeyError) as exc:
-            raise BuildError(f"can't raise the version ({type(exc).__name__})") from None
+        except (OSError, ValueError, VersionError) as exc:
+            raise BuildError(f"can't set the version ({type(exc).__name__})") from None
         if count != 1:
-            raise BuildError(f"no version line in {self.version_file}")
+            raise BuildError(f"no version line in {name}")
         path.write_text(text, "utf-8")
-        return version
 
     def take_lock(self) -> None:
         """Bring back the lock file the sandbox wrote, unless it isn't a plain file."""
@@ -622,7 +634,6 @@ class Builder:
         if json.loads(await self._gh(*argv)):
             return  # already open, or the operator closed it
         await space.git("checkout", "--quiet", "-B", branch)
-        await space.raise_version(Category.PATCH)
         await self._lock(space)
         result = await self._check(space)
         if result.returncode != 0:
@@ -631,7 +642,7 @@ class Builder:
         rows = "\n".join(f"- `{name}`: {', '.join(found)}" for name, found in fixed.items())
         category = effective(Category.PATCH, await space.changes())
         title = f"Upgrade {', '.join(fixed)} to fix known vulnerabilities"
-        body = f"Fixes:\n\n{rows}\n\nOnly the lock file and the version change."
+        body = f"Fixes:\n\n{rows}\n\nOnly the lock file changes."
         await self._publish(space, owner, title[:200], body, category)
 
     async def patch_due(self, owner: str) -> bool:
@@ -703,7 +714,7 @@ class Builder:
             category = effective(claimed, changes)
             if category > Category.FEATURE:
                 raise BuildError("the change touches strategy files, which only suggestions may")
-            await space.raise_version(category)
+            await space.set_series(category)
             await self._lock(space)
             result = await self._check(space)
             if result.returncode == 0:

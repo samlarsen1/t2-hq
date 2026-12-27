@@ -91,15 +91,11 @@ _GUARDED = (
     "src/t2hq/pulls.py",
     "src/t2hq/sandbox.py",
     "src/t2hq/tradeconfig.py",
+    "src/t2hq/versions.py",
 )
 _WORKFLOWS = (".github/workflows/*.yml", ".github/workflows/*.yaml")
 _PIN = re.compile(
     r"(\s*(?:- )?uses: )([\w.-]+/[\w.-]+)((?:/[\w.-]+)*)@([0-9a-f]{40}) # v(\d+)\.(\d+)\.(\d+)"
-)
-# Documents, tests and repository settings. The same list is in .github/workflows/version.yml.
-_NOT_DEPLOYED = re.compile(
-    r"(\.github|\.claude|\.serena|docs)/.*|(.*/)?tests/.*|([A-Z]+|install)\.md|LICENSE"
-    r"|\.(gitignore|gitattributes|pre-commit-config\.yaml|secrets\.baseline|env\.example)"
 )
 
 
@@ -140,18 +136,6 @@ def effective(claimed: Category, changes: Sequence[FileChange]) -> Category:
             or (Category.PATCH if _matches(change.path, _PATCH_FILES) else Category.IMPROVEMENT)
         )
     return max(found)
-
-
-def gets_deployed(path: str) -> bool:
-    """Whether a change to this file only reaches the apps with a new version."""
-    return not _NOT_DEPLOYED.fullmatch(path)
-
-
-def raised(version: str, category: Category) -> str:
-    major, minor, patch = (int(part) for part in version.split("."))
-    if category >= Category.FEATURE:
-        return f"{major}.{minor + 1}.0"
-    return f"{major}.{minor}.{patch + 1}"
 
 
 @dataclass(frozen=True)

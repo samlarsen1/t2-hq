@@ -12,12 +12,13 @@ import pytest
 from pydantic import ValidationError
 
 from conftest import write_exec
-from t2hq.autodeploy import AutoDeploy, is_running, near_a_run, version_key
+from t2hq.autodeploy import AutoDeploy, is_running, near_a_run
 from t2hq.config import Settings
 from t2hq.droids import DroidError, Droids
 from t2hq.pulls import Pulls, PullsError
 from t2hq.service import Orchestrator
 from t2hq.store import Store
+from t2hq.versions import version_key
 from test_deploy_pending import commit, estate, git
 from test_service import CHAT, FakeBot
 
@@ -102,12 +103,12 @@ def setup(estate: Path) -> Setup:
 
 
 async def test_a_merged_version_is_released_and_deployed_once(setup: Setup) -> None:
-    setup.merge("t2-3po", None)  # no version bump
-    assert await setup.runner.run_once()
-    assert await setup.runner.run_once()
-    assert setup.calls() == []
-    [warning] = setup.messages()  # told once
-    assert "t2-3po has merged changes without a new version" in warning
+    (setup.root / "work/t2-3po/README.md").write_text("words")
+    git("add", ".", cwd=setup.root / "work/t2-3po")
+    git("commit", "-q", "-m", "words", cwd=setup.root / "work/t2-3po")
+    git("push", "-q", "origin", "main", cwd=setup.root / "work/t2-3po")
+    assert await setup.runner.run_once()  # a document alone releases nothing
+    assert setup.calls() == [] and setup.messages() == []
 
     setup.merge("t2-hq", "0.2.0")
     setup.merge("t2-d2", "0.10.0")
@@ -121,10 +122,32 @@ async def test_a_merged_version_is_released_and_deployed_once(setup: Setup) -> N
         "deploy t2-hq v0.2.0",
     ]
     assert setup.deployed("t2-d2") == "v0.10.0"
-    assert setup.messages()[1] == (
+    assert setup.messages()[0] == (
         "🚀 t2-d2 v0.10.0 deployed (was v0.1.0).\nTo go back: bin/t2-deploy deploy t2-d2 v0.1.0"
     )
     assert git("rev-parse", "HEAD", cwd=setup.root / "src/t2-d2") == before
+
+
+async def test_merges_are_counted_from_the_tags(setup: Setup) -> None:
+    """Two pull requests that start the same series, one that says nothing, and an undone one."""
+    for version, expected in (
+        ("0.2.0", "v0.2.0"),
+        (None, "v0.2.1"),
+        ("0.2.0", "v0.2.2"),
+        ("0.1.0", "v0.2.3"),
+    ):
+        (setup.root / "work/t2-3po/code.py").write_text(expected)
+        setup.merge("t2-3po", version)
+        assert await setup.runner.run_once()
+        assert setup.deployed("t2-3po") == expected
+    assert len(setup.calls()) == 8
+
+
+async def test_an_unreadable_version_releases_nothing(setup: Setup) -> None:
+    (setup.root / "work/t2-3po/VERSION").write_text("next\n")
+    setup.merge("t2-3po", None)
+    assert not await setup.runner.run_once()
+    assert setup.calls() == []
 
 
 async def test_a_rollback_by_the_operator_stays(setup: Setup) -> None:
@@ -276,17 +299,15 @@ def private(setup: Setup) -> Path:
     git("clone", "-q", str(root / "remotes/t2-config.git"), str(root / "work/t2-config"), cwd=root)
     work = root / "work/t2-config"
     git("checkout", "-q", "-B", "main", cwd=work)
-    (work / "VERSION").write_text("1.0.0\n")
     commit(work, None)
     git("clone", "-q", str(root / "remotes/t2-config.git"), str(root / "apps/t2-config"), cwd=root)
     return work
 
 
-def push(work: Path, text: str, version: str = "1.1.0", file: str = "notes.txt") -> str:
-    (work / "VERSION").write_text(f"{version}\n")
+def push(work: Path, text: str, file: str = "notes.txt") -> str:
     (work / file).write_text(text)
     git("add", ".", cwd=work)
-    git("commit", "-q", "-am", text, cwd=work)
+    git("commit", "-q", "-m", text, cwd=work)
     git("push", "-q", "origin", "main", cwd=work)
     return git("rev-parse", "HEAD", cwd=work)
 
@@ -298,46 +319,26 @@ async def test_a_merged_configuration_goes_live_once(setup: Setup, private: Path
     assert await setup.runner.run_once()
     assert setup.calls() == [f"config {new}"]
     [message] = setup.messages()
-    assert "t2-config v1.1.0 is live (was v1.0.0)" in message and old[:7] in message
+    assert f"t2-config v1.0.0 is live (was {old[:7]})" in message
+    assert git("ls-remote", "--tags", "origin", "v1.0.0", cwd=private)
 
     git("checkout", "-q", "--detach", old, cwd=setup.root / "apps/t2-config")  # going back holds
     assert await setup.runner.run_once()
     assert len(setup.calls()) == 1
 
 
-@pytest.mark.parametrize("version", ["1.0.0", "0.9.0", "next"])
-async def test_a_configuration_without_a_new_version_stays_out(
-    setup: Setup, private: Path, version: str
-) -> None:
-    push(private, "two", version)
-    assert await setup.runner.run_once()
-    assert await setup.runner.run_once()
-    assert setup.calls() == []
-    [message] = setup.messages()
-    assert "without a new version, so v1.0.0 is still used" in message and "above 1.0.0" in message
-
-    new = push(private, "three", "1.0.1")
-    assert await setup.runner.run_once()
-    assert setup.calls() == [f"config {new}"]
-
-
-async def test_a_document_in_the_configuration_needs_no_version(
-    setup: Setup, private: Path
-) -> None:
-    push(private, "words", "1.0.0", "README.md")
-    assert await setup.runner.run_once()
-    assert setup.calls() == [] and setup.messages() == []
-
-
-async def test_a_configuration_starts_its_versions(setup: Setup, private: Path) -> None:
-    git("rm", "-q", "VERSION", cwd=private)
-    git("commit", "-q", "-m", "none", cwd=private)
-    git("push", "-q", "origin", "main", cwd=private)
-    git("fetch", "-q", cwd=setup.root / "apps/t2-config")
-    git("checkout", "-q", "--detach", "origin/main", cwd=setup.root / "apps/t2-config")
-    new = push(private, "two", "1.0.0")
-    assert await setup.runner.run_once()
-    assert setup.calls() == [f"config {new}"]
+async def test_a_configuration_is_counted_from_its_tags(setup: Setup, private: Path) -> None:
+    for text, file, expected in (
+        ("one", "notes.txt", "v1.0.0"),
+        ("two", "notes.txt", "v1.0.1"),
+        ("words", "README.md", "v1.0.1"),  # a document alone isn't a version
+        ("1.4\n", "VERSION", "v1.4.0"),
+        ("three", "notes.txt", "v1.4.1"),
+    ):
+        push(private, text, file)
+        assert await setup.runner.run_once()
+        assert git("describe", "--tags", cwd=setup.root / "apps/t2-config") == expected
+    assert "To go back: bin/t2-deploy config v1.4.0, or revert" in setup.messages()[-1]
 
 
 async def test_a_refused_configuration_is_reported_once(setup: Setup, private: Path) -> None:
@@ -348,6 +349,7 @@ async def test_a_refused_configuration_is_reported_once(setup: Setup, private: P
     assert len(setup.calls()) == 1
     [message] = setup.messages()
     assert "isn't live" in message and "tests failed" in message
+    assert not git("tag", cwd=setup.root / "apps/t2-config")  # it doesn't use up a version
 
 
 @pytest.mark.parametrize("droid", ["t2-d2", "t2-k2", "t2-3po"])
