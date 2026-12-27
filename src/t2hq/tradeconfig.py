@@ -240,9 +240,17 @@ class Harvest(_Strict):
     quantity_decimals: int = Field(ge=0, le=8)
 
 
+class SellAmount(_Strict):
+    """How much to sell of the stocks on one mode, instead of the amounts in ``harvest``."""
+
+    gain_fraction: float = Field(gt=0, le=1)
+    max_position_sell_pct: Share
+
+
 class Sell(_Strict):
     overbought: Overbought
     harvest: Harvest
+    by_strategy: dict[str, SellAmount] = {}
     max_orders_per_run: int = Field(ge=0)
     exclude_tickers: list[str] = []
 
@@ -321,6 +329,12 @@ def check_folder(folder: ConfigFolder, examples: Path) -> list[str]:
             f"{STOCKS}: {stock.symbol} uses the mode {stock.strategy!r}, not in {STRATEGY}"
             for stock in stocks.traded
             if stock.strategy not in strategy.buy.modes
+        ]
+    if strategy:
+        problems += [
+            f"{STRATEGY}: sell.by_strategy names the mode {mode!r}, not in buy.modes"
+            for mode in strategy.sell.by_strategy
+            if mode not in strategy.buy.modes
         ]
     if strategy and schedules:
         problems += [
