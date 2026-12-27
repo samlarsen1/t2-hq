@@ -177,6 +177,7 @@ async def test_works_with_a_relative_state_directory(
 def private_prs(droids: Droids, github: Path, tmp_path: Path, apps: Path) -> PullRequests:
     """The same, once the droids read t2-config."""
     work = write_private(tmp_path / "seed/t2-config")
+    (work / "VERSION").write_text("1.4.2\n")
     git("init", "-q", "-b", "main", cwd=work)
     git("add", ".", cwd=work)
     git("commit", "-q", "-m", "seed", cwd=work)
@@ -242,6 +243,8 @@ async def test_a_suggestion_goes_to_the_private_repository(
     for key in keys:
         after = after[key]
     assert after == new
+    version = git("show", "task/3po-0badc0de:VERSION", cwd=github / "owner/t2-config.git")
+    assert version.strip() == "1.5.0"  # without a new one it wouldn't go live
     log = (tmp_path / "bin/gh.log").read_text()
     assert "pr create -R owner/t2-config" in log
     assert "owner/t2-d2" not in log and "owner/t2-k2" not in log

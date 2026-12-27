@@ -156,9 +156,14 @@ tells you the result and the command to go back.
 - **One try per version:** if a release or deploy fails, or you go back to an older version, that
   version is left alone. A failed release is tried again when `main` changes.
 - **Your checkouts aren't touched:** it works in its own clones under `var/deploy-src/`.
-- **No version bump, no deploy.** An app that was never deployed is left to you.
+- **No new version, no deploy.** That goes for every repository. The `New version` check
+  (`.github/workflows/version.yml`, the same file everywhere) fails a pull request that changes what gets
+  deployed without raising the version; documents, tests and repository settings don't need one. Make it a
+  required check on `main`. If such a change is merged anyway, it isn't deployed and the bot tells you.
+- **An app that was never deployed** is left to you.
 - **Your private configuration too:** once you have run `bin/t2-deploy config`, a merge to `t2-config`'s
-  `main` is checked and goes live the same way. If a check fails, the previous version stays.
+  `main` that raises the number in its `VERSION` file is checked and goes live the same way. If a check
+  fails, the previous version stays.
 - **To pause it,** put the `factory:paused` label on any open t2-hq issue. If GitHub can't be asked, it
   does nothing. To turn it off, set `AUTO_DEPLOY=` (or list only some apps) in `.env`.
 
@@ -188,6 +193,11 @@ It can't name 3, 4 or 5. An accepted issue without a category counts as 3.
 - **Finding work:** once a day it checks every repository's locked dependencies for known
   vulnerabilities and opens an upgrade. No model is involved. Everything else comes from open t2-hq
   issues that you or the Finder wrote, oldest first, with one `repo:` label. At most `BUILDER_DAILY` a day.
+- **Dependabot:** its updates of the GitHub Actions the workflows use count as category 1, with the same
+  switches. One merges itself only if every commit is Dependabot's own, all it does is move an action that
+  was already there to a newer minor or patch release, GitHub confirms that the pinned commit is that
+  release, and the checks pass. For anything else, such as a new major version, the bot says why it is
+  yours. Its other pull requests, for example for Python packages, are always yours.
 - **A label is only a claim.** What a pull request really changes can raise its category. Even with
   `AUTO_MERGE` on, it waits for you if it touches guarded files (workflows, deploy units, Trading212
   clients, the factory's own rules), adds a dependency, rewrites existing tests or is over 300 lines.

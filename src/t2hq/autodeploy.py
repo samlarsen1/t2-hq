@@ -5,7 +5,8 @@ in this app's own clones under ``var/deploy-src``, never in a development checko
 written to ``var/deploys``, and the orchestrator sends it to the operator.
 
 A version is tried once. If its release or deploy fails, or the operator goes back to an older
-version afterwards, it is left alone until ``main`` changes.
+version afterwards, it is left alone until ``main`` changes. A change merged without a new
+version is never deployed; the operator is told instead.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from .droids import DROIDS, DroidError, Droids, ProcessResult, Runner, run_process
+from .policy import gets_deployed
 from .pulls import Pulls, PullsError
 
 logger = logging.getLogger(__name__)
@@ -173,6 +175,18 @@ class AutoDeploy:
         await self._git(repo, "checkout", "--quiet", "--force", "-B", "main", "origin/main")
         return repo
 
+    async def _left_behind(self, repo: Path, live: str, merged: str) -> bool:
+        """Whether files that matter to the apps differ between two commits."""
+        paths = await self._git(repo, "diff", "--name-only", "--no-renames", "-z", live, merged)
+        return any(gets_deployed(path) for path in paths.split("\0") if path)
+
+    async def _config_version(self, app: Path, commit: str) -> str:
+        """``v1.2.3`` from the VERSION file, or nothing if there is no usable one."""
+        if not await self._git(app, "ls-tree", "--name-only", commit, "VERSION"):
+            return ""
+        version = f"v{await self._git(app, 'show', f'{commit}:VERSION')}"
+        return version if version_key(version) else ""
+
     async def _busy(self, name: str) -> bool:
         if name not in DROIDS:
             return False
@@ -222,6 +236,14 @@ class AutoDeploy:
                 )
                 return
             released = merged
+        elif state.get("unversioned") != commit:
+            self._remember(name, unversioned=commit)
+            if await self._left_behind(repo, released, commit):
+                self._report(
+                    name,
+                    f"⚠️ {name} has merged changes without a new version, so they aren't deployed.\n"
+                    f"Merge a pull request that raises the version above {released}.",
+                )
 
         if version_key(released) <= now:
             self._remember(name, tried=released)
@@ -249,7 +271,10 @@ class AutoDeploy:
         )
 
     async def update_config(self) -> None:
-        """Make t2-config's merged ``main`` live, once, if the operator has deployed it before."""
+        """Make t2-config's merged ``main`` live, once, if the operator has deployed it before.
+
+        Like the apps, only with a higher version, here in its ``VERSION`` file.
+        """
         app = self.droids.apps_dir.resolve() / CONFIG
         if not (app / ".git").exists():
             return
@@ -260,6 +285,17 @@ class AutoDeploy:
             self._remember(CONFIG, tried=merged)
             return
         if self._state().get(CONFIG, {}).get("tried") == merged:
+            return
+        new, old = [await self._config_version(app, commit) for commit in (merged, live)]
+        if version_key(new) <= version_key(old):
+            self._remember(CONFIG, tried=merged)
+            if await self._left_behind(app, live, merged):
+                self._report(
+                    CONFIG,
+                    f"⚠️ {CONFIG} has merged changes without a new version, so {old or live[:7]} is "
+                    "still used.\nMerge a pull request that raises the number in VERSION"
+                    f"{f' above {old[1:]}' if old else ', for example to 1.0.0'}.",
+                )
             return
         for name in CONFIG_READERS:
             if await self._busy(name):
@@ -273,14 +309,15 @@ class AutoDeploy:
         except DeployError as exc:
             self._report(
                 CONFIG,
-                f"❌ {CONFIG} {merged[:7]} isn't live, so {live[:7]} is still used.\n{exc}\n"
+                f"❌ {CONFIG} {new} isn't live, so {old or live[:7]} is still used.\n{exc}\n"
                 "It is tried again when its main changes.",
             )
             return
         self._report(
             CONFIG,
-            f"🚀 {CONFIG} {merged[:7]} is live (was {live[:7]}).\n"
-            f"To go back: bin/t2-deploy config {live[:7]}, or revert the pull request.",
+            f"🚀 {CONFIG} {new} is live (was {old or live[:7]}).\n"
+            f"To go back: bin/t2-deploy config {live[:7]}, or merge a pull request that undoes the "
+            "change and raises the version again.",
         )
 
     async def run_once(self) -> bool:

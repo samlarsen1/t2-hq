@@ -1,0 +1,55 @@
+name: Version
+
+# Only a new version is deployed, so a change to what gets deployed must bring one.
+# The same file is in every T2 repository. The original is in t2-hq.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  new-version:
+    name: New version
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      # The pull request merged into main. Its first parent is main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check that a change to what gets deployed raises the version
+        run: |
+          file=pyproject.toml
+          if [[ -f VERSION ]]; then
+            file=VERSION
+          elif [[ -f services/scheduler/pyproject.toml ]]; then
+            file=services/scheduler/pyproject.toml
+          fi
+          version() {
+            { git show "$1:$file" 2>/dev/null || true; } \
+              | sed -nE 's/^(version = ")?([0-9]+\.[0-9]+\.[0-9]+)"?$/\2/p' | sed -n 1p
+          }
+
+          # Documents, tests and repository settings aren't deployed.
+          ignored='^(\.github|\.claude|\.serena|docs)/|(^|/)tests/|^([A-Z]+|install)\.md$|^LICENSE$'
+          ignored+='|^\.(gitignore|gitattributes|pre-commit-config\.yaml|secrets\.baseline|env\.example)$'
+          changed="$(git diff --name-only --no-renames HEAD^1 HEAD | { grep -vE "$ignored" || true; })"
+          if [[ -z "$changed" ]]; then
+            echo "Nothing that gets deployed changes, so no new version is needed."
+            exit 0
+          fi
+
+          old="$(version HEAD^1)" new="$(version HEAD)"
+          if [[ -n "$new" && "$new" != "$old" \
+            && "$(printf '%s\n' "$old" "$new" | sort -V | tail -n 1)" == "$new" ]]; then
+            echo "Version ${old:-(none)} -> $new"
+            exit 0
+          fi
+          echo "$changed"
+          echo "::error file=$file::These changes get deployed, so raise the version in $file (main has ${old:-none}, this has ${new:-none})."
+          exit 1

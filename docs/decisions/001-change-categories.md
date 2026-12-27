@@ -22,6 +22,10 @@ Option 3. Patches (1) and small improvements (2) start on their own and may merg
 - The repositories that place orders are left out of `AUTO_MERGE_REPOS` by default, even for patches: a
   dependency can change how an order is sent, and there is no automatic rollback.
 
+- 2026-12-27: Dependabot's updates of pinned GitHub Actions are category 1 too. Workflows stay guarded for
+  every other change: code checks that the update only moves an action already in use to a newer minor or
+  patch release, and that the pinned commit is that release.
+
 ## Consequences
 Some harmless improvements will still wait for the operator, for example any that rewrite a test.
 Revisit the limits once there is a record of what was merged and what had to be undone. Suggestions
