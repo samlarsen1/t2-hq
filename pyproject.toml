@@ -38,10 +38,10 @@ dev = [
 ]
 
 [tool.uv]
-# Rebuild the installed package when VERSION changes too
-cache-keys = [{ file = "pyproject.toml" }, { file = "VERSION" }]
 # Supply-chain cooldown, matching the droids: ignore versions published in the last 7 days
 exclude-newer = "7 days"
+# Rebuild the installed package when VERSION changes too
+cache-keys = [{ file = "pyproject.toml" }, { file = "VERSION" }]
 
 [tool.ruff]
 line-length = 100
