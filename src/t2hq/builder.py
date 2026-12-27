@@ -1,8 +1,8 @@
 """The Builder: turns backlog issues and known vulnerabilities into pull requests (``t2-hq build``).
 
 It runs from its own timer. Each pass, in order: merge its own pull requests that may merge
-themselves, look once a day for vulnerable dependencies, and build at most one issue. ``policy``
-says what each category of change may do.
+themselves, and Dependabot's updates of pinned GitHub Actions, look once a day for vulnerable
+dependencies, and build at most one issue. ``policy`` says what each category of change may do.
 
 Three walls keep a build contained:
 
@@ -43,9 +43,11 @@ from .policy import (
     approval_reasons,
     effective,
     labelled,
+    pinned_update,
 )
 from .pulls import Pulls, PullsError, checks_passed
 from .sandbox import Sandbox, SandboxError
+from .versions import FILE, VersionError, project_series, series
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +60,7 @@ CHECK_TIMEOUT = 1500.0
 MAX_ISSUE_CHARS = 20_000
 MAX_SUMMARY_CHARS = 4_000
 TOOLS = "Read,Edit,Write,Glob,Grep"
+DEPENDABOT = "dependabot[bot]"
 VERSION_LINE = re.compile(r'^version = "(\d+)\.(\d+)\.(\d+)"$', re.MULTILINE)
 
 _HOOKED = "uv sync --locked && uv run ruff check . && uv tool run pre-commit run --all-files"
@@ -84,7 +87,7 @@ style. Add or update tests, and the documents that describe what you change.
 - Only this directory's CLAUDE.md describes this repository. Ignore any from a directory above it.
 - You can only read and edit files here. You can't run anything. The checks (ruff, mypy, pytest and
   the repository's hooks) run after you finish, and you get their output if they fail.
-- Leave the version, uv.lock and .github/ alone. The version is raised for you.
+- Leave the version, uv.lock and .github/ alone. The version is taken care of.
 - Never write a .env file, a key, a personal name, a home directory path or an account value. The
   repository is public.
 - This is {category}. {scope}
@@ -160,13 +163,6 @@ def wants_building(issue: Issue) -> bool:
     return "accepted" in issue.labels or labelled(issue.labels) in MAY_MERGE_ITSELF
 
 
-def raised(version: str, category: Category) -> str:
-    major, minor, patch = (int(part) for part in version.split("."))
-    if category >= Category.FEATURE:
-        return f"{major}.{minor + 1}.0"
-    return f"{major}.{minor}.{patch + 1}"
-
-
 def find_claude(name: str) -> str | None:
     """Claude Code's path. A service doesn't have a Node version manager's directory on its path."""
     found = shutil.which(name)
@@ -238,19 +234,31 @@ class Workspace:
     def version_file(self) -> str:
         return "services/scheduler/pyproject.toml" if self.repo == "t2-d2" else "pyproject.toml"
 
-    async def raise_version(self, category: Category) -> str:
-        """One step up from main's version, whatever the file says now."""
-        main = await self.git("show", f"refs/remotes/origin/main:{self.version_file}")
-        path = self.tree / self.version_file
+    async def set_series(self, category: Category) -> None:
+        """A feature starts a new minor version. For the rest, the version stays as main has it.
+
+        The last number is counted from the release tags, after the merge (``versions``).
+        """
+        ref = "refs/remotes/origin/main"
+        versioned = bool((await self.git("ls-tree", "--name-only", ref, FILE)).strip())
+        name = FILE if versioned else self.version_file
+        main = await self.git("show", f"{ref}:{name}")
+        path = self.tree / name
         try:
-            version = raised(str(tomllib.loads(main)["project"]["version"]), category)
+            major, minor = series(main) if versioned else project_series(main)
+            if versioned:
+                feature = category >= Category.FEATURE
+                path.write_text(f"{major}.{minor + 1}\n" if feature else main, "utf-8")
+                return
+            version = f"{major}.{minor + 1}.0"
+            if category < Category.FEATURE:
+                version = str(tomllib.loads(main)["project"]["version"])
             text, count = VERSION_LINE.subn(f'version = "{version}"', path.read_text("utf-8"), 1)
-        except (OSError, ValueError, KeyError) as exc:
-            raise BuildError(f"can't raise the version ({type(exc).__name__})") from None
+        except (OSError, ValueError, VersionError) as exc:
+            raise BuildError(f"can't set the version ({type(exc).__name__})") from None
         if count != 1:
-            raise BuildError(f"no version line in {self.version_file}")
+            raise BuildError(f"no version line in {name}")
         path.write_text(text, "utf-8")
-        return version
 
     def take_lock(self) -> None:
         """Bring back the lock file the sandbox wrote, unless it isn't a plain file."""
@@ -413,6 +421,97 @@ class Builder:
         self.state["pulls"] = keep
         self._save()
 
+    async def _update_reasons(self, slug: str, repo: str, number: int) -> list[str]:
+        """Why a Dependabot pull request has to wait for the operator. Empty if it may merge."""
+        path = f"repos/{slug}/pulls/{number}"
+        try:
+            commits = json.loads(await self._gh("api", f"{path}/commits?per_page=100"))
+            files = json.loads(await self._gh("api", f"{path}/files?per_page=100"))
+            # GitHub signs what Dependabot commits, so a commit that only claims its name fails.
+            ours = [
+                (c.get("author") or {}).get("login") == DEPENDABOT
+                and (c.get("committer") or {}).get("login") == "web-flow"
+                and c["commit"]["verification"]["verified"] is True
+                for c in commits
+            ]
+            if not ours or not all(ours):
+                return ["someone other than Dependabot added to it"]
+            changes, pins = [], set()
+            for file in files:
+                change = FileChange(
+                    str(file["filename"]), int(file["additions"]), int(file["deletions"])
+                )
+                found = pinned_update(change, str(file.get("patch") or ""))
+                if file["status"] != "modified" or found is None:
+                    return [
+                        "it does more than move pinned actions to a newer minor or patch release"
+                    ]
+                changes.append(change)
+                pins.update(found)
+            for pin in sorted(pins, key=lambda pin: (pin.repo, pin.tag)):
+                release = json.loads(await self._gh("api", f"repos/{pin.repo}/commits/{pin.tag}"))
+                if release["sha"] != pin.commit:
+                    return [f"its commit for {pin.repo} isn't {pin.tag}"]
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise PullsError(f"unexpected gh output ({type(exc).__name__})") from None
+        return approval_reasons(
+            repo,
+            Category.PATCH,
+            changes,
+            self.auto_merge,
+            self.auto_merge_repos,
+            pins_checked=True,
+        )
+
+    async def merge_updates(self, owner: str) -> None:
+        """Merge Dependabot's updates of pinned GitHub Actions, as category 1.
+
+        The same switches as the Builder's own patches, and the same rules: passed checks, no
+        conflict, and only the exact commit that was looked at.
+        """
+        if Category.PATCH not in self.auto_merge:
+            return
+        fields = "number,title,url,author,isDraft,isCrossRepository,baseRefName,headRefName"
+        fields += ",headRefOid,mergeable,statusCheckRollup"
+        for repo in sorted(self.auto_merge_repos):
+            slug = f"{owner}/{repo}"
+            argv = ["pr", "list", "-R", slug, "--state", "open", "--author", "app/dependabot"]
+            try:
+                pulls = json.loads(await self._gh(*argv, "--limit", "50", "--json", fields))
+                for pull in pulls:
+                    await self._merge_update(slug, repo, pull)
+            except (PullsError, ValueError, KeyError, TypeError) as exc:
+                logger.warning("update_check_failed repo=%s error=%s", repo, type(exc).__name__)
+
+    async def _merge_update(self, slug: str, repo: str, pull: dict[str, Any]) -> None:
+        number, head = int(pull["number"]), str(pull["headRefOid"])
+        name, key = f"{repo} #{number}", f"update/{repo}/{number}/{head}"
+        if (
+            key in self.state["told"]
+            or pull["author"]["login"] not in ("app/dependabot", DEPENDABOT)
+            or pull["isCrossRepository"]
+            or pull["isDraft"]
+            or pull["baseRefName"] != "main"
+            or not pull["headRefName"].startswith("dependabot/github_actions/")
+            or pull["mergeable"] != "MERGEABLE"
+            or not checks_passed(pull["statusCheckRollup"] or [])
+        ):
+            return
+        title = " ".join(str(pull["title"]).split())[:200]
+        reasons = await self._update_reasons(slug, repo, number)
+        if reasons:
+            text = f"✋ {name} is yours to merge: {'; '.join(reasons)}.\n{title}\n{pull['url']}"
+            self._tell_once(key, repo, text)
+            return
+        argv = ["pr", "merge", str(number), "-R", slug, "--merge", "--match-head-commit", head]
+        try:
+            await self._gh(*argv)
+        except PullsError as exc:
+            self._tell_once(key, repo, f"✋ {name} couldn't merge itself, so it's yours: {exc}")
+            return
+        text = f"🔀 {name} merged itself ({Category.PATCH.title}, from Dependabot).\n{title}"
+        self._tell_once(key, repo, f"{text}\n{pull['url']}")
+
     # --- Checking and publishing --------------------------------------------------------------
 
     async def _sandboxed(self, space: Workspace, script: str) -> ProcessResult:
@@ -535,7 +634,6 @@ class Builder:
         if json.loads(await self._gh(*argv)):
             return  # already open, or the operator closed it
         await space.git("checkout", "--quiet", "-B", branch)
-        await space.raise_version(Category.PATCH)
         await self._lock(space)
         result = await self._check(space)
         if result.returncode != 0:
@@ -544,7 +642,7 @@ class Builder:
         rows = "\n".join(f"- `{name}`: {', '.join(found)}" for name, found in fixed.items())
         category = effective(Category.PATCH, await space.changes())
         title = f"Upgrade {', '.join(fixed)} to fix known vulnerabilities"
-        body = f"Fixes:\n\n{rows}\n\nOnly the lock file and the version change."
+        body = f"Fixes:\n\n{rows}\n\nOnly the lock file changes."
         await self._publish(space, owner, title[:200], body, category)
 
     async def patch_due(self, owner: str) -> bool:
@@ -616,7 +714,7 @@ class Builder:
             category = effective(claimed, changes)
             if category > Category.FEATURE:
                 raise BuildError("the change touches strategy files, which only suggestions may")
-            await space.raise_version(category)
+            await space.set_series(category)
             await self._lock(space)
             result = await self._check(space)
             if result.returncode == 0:
@@ -697,6 +795,7 @@ class Builder:
                 return True
             await self.recover(owner)
             await self.merge_ready(owner)
+            await self.merge_updates(owner)
             ok = await self.patch_due(owner) if self.patches else True
             return await self.build_next(owner) and ok
         except PullsError as exc:

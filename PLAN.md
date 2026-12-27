@@ -109,8 +109,9 @@ environment. One tool in this repo, [`bin/t2-deploy`](bin/t2-deploy), deploys ev
 than a copy of the same script in each repo:
 
 - `t2-deploy check <droid>`: the droid's tests.
-- `t2-deploy release <droid> vX.Y.Z`: only from a clean `main` that matches `origin/main`, with
-  the project version equal to the tag and the tests passing; tags and pushes the tag.
+- `t2-deploy release <droid>`: only from a clean `main` that matches `origin/main`, with
+  the tests passing; tags the next version and pushes the tag. `VERSION` has the first two numbers,
+  and the last is counted from the tags.
 - `t2-deploy deploy <droid> [tag]` (default: the newest tag):
   1. refuses if the droid already has system units, so it can never be scheduled twice;
   2. checks out the tag (detached) in `$T2_APPS/<droid>`, refusing if the checkout has local
@@ -567,7 +568,7 @@ weekly ──▶ [Ideator] ──issues (label: idea)──▶ backlog: t2-hq is
                                                 │ gh polling
  ┌──────────────────────────── host ────────────▼──────────────────────────────┐
  │ t2-hq: watcher ─▶ Telegram "t2-d2 #34 ready: <link>" ─▶ operator merges     │
- │        deploy runner: merged version bump ─▶ bin/t2-deploy release + deploy │
+ │        deploy runner: merged change ─▶ bin/t2-deploy release + deploy       │
  │ t2-3po (local data) ─▶ reviews and proposals ─▶ draft PRs (bot token)       │
  │ droids: timers and run reports, unchanged                                   │
  └─────────────────────────────────────────────────────────────────────────────┘
@@ -611,8 +612,8 @@ weekly ──▶ [Ideator] ──issues (label: idea)──▶ backlog: t2-hq is
    configuration proposals to `t2-d2/config/*.yaml` through `configedit.py`, whose every edit is
    verified against the parsed YAML. It pushes with a fine-grained bot token limited to contents
    and pull requests on those repos. Model output still never reaches a command line.
-6. **Deploy runner.** On the host, in `t2-hq`: when a merged pull request has bumped a droid's
-   version, run `bin/t2-deploy release` and `deploy`, and report to Telegram. It doesn't deploy
+6. **Deploy runner.** On the host, in `t2-hq`: when a merged pull request changes what a droid
+   deploys, run `bin/t2-deploy release` and `deploy`, and report to Telegram. It doesn't deploy
    close to one of the droid's timers or while its run lock is held. The merge is the approval for
    every app, `t2-d2` and `t2-k2` included.
 

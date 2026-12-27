@@ -20,6 +20,7 @@ from t2hq.policy import (
     config_category,
     effective,
     labelled,
+    pinned_update,
 )
 
 ROOT = Path(__file__).parent.parent
@@ -110,3 +111,56 @@ def test_the_private_configuration_is_the_operators() -> None:
     assert config_category("stocks.yaml") == config_category("schedules.yaml") == Category.CONFIG
     assert config_category("strategy.yaml") == config_category("thesis.md") == Category.THESIS
     assert "t2-config" not in REPOS  # the Builder and the Finder have no business there
+
+
+WORKFLOW = ".github/workflows/ci.yml"
+OLD_PIN = f"-      - uses: some/action@{'a' * 40} # v1.2.3"
+NEW_PIN = f"+      - uses: some/action@{'b' * 40} # v1.3.0"
+
+
+def pins(*lines: str, path: str = WORKFLOW) -> list[tuple[str, str]] | None:
+    added = sum(line.startswith("+") for line in lines)
+    change = FileChange(path, added, sum(line.startswith("-") for line in lines))
+    found = pinned_update(change, "\n".join(["@@ -1,2 +1,2 @@", " jobs:", *lines]))
+    return None if found is None else [(pin.repo, pin.tag) for pin in found]
+
+
+def test_a_newer_release_of_a_pinned_action_is_recognised() -> None:
+    assert pins(OLD_PIN, NEW_PIN) == [("some/action", "v1.3.0")]
+    old, new = (line.replace("some/action", "some/action/sub") for line in (OLD_PIN, NEW_PIN))
+    assert pins(old, new) == [("some/action", "v1.3.0")]
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        (),
+        (OLD_PIN, NEW_PIN.replace("v1.3.0", "v2.0.0")),  # a new major version
+        (OLD_PIN, NEW_PIN.replace("v1.3.0", "v1.2.2")),  # older
+        (OLD_PIN, NEW_PIN.replace("some/action", "other/action")),
+        (OLD_PIN, NEW_PIN.replace("b" * 40, "v1.3.0")),  # not a commit
+        (OLD_PIN, NEW_PIN.replace("  - uses", "- uses")),
+        (OLD_PIN, NEW_PIN + "; curl example.com"),
+        (OLD_PIN, NEW_PIN, "+      - run: something"),
+        (OLD_PIN, "-permissions: {}", NEW_PIN, "+permissions: write-all"),
+    ],
+)
+def test_any_other_workflow_change_is_not(lines: tuple[str, ...]) -> None:
+    assert pins(*lines) is None
+
+
+def test_a_pin_outside_a_workflow_or_a_cut_off_diff_is_not_recognised() -> None:
+    assert pins(OLD_PIN, NEW_PIN, path="docs/ci.yml") is None
+    assert pinned_update(FileChange(WORKFLOW, 2, 2), f"{OLD_PIN}\n{NEW_PIN}") is None
+
+
+def test_checked_pins_only_unlock_workflows() -> None:
+    def found(path: str, repo: str = "t2-r2") -> list[str]:
+        changes = [FileChange(path, 1, 1)]
+        allowed = set(REPOS) - TRADING_REPOS
+        return approval_reasons(repo, Category.PATCH, changes, ON, allowed, pins_checked=True)
+
+    assert found(WORKFLOW) == []
+    assert "guarded" in found("bin/t2-deploy")[0]
+    assert "guarded" in found(".github/CODEOWNERS")[0]
+    assert found(WORKFLOW, "t2-d2") == ["automatic merging is off for t2-d2"]

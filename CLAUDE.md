@@ -30,14 +30,18 @@ directory:
   through `configedit.py`, whose every edit is verified against the parsed YAML. Only the
   Open PR button or `t2-hq open-pr` starts it: never give the agent a tool that pushes or opens
   pull requests, and never let model output reach a file or a git command.
-- **Only merged version bumps deploy themselves.** `autodeploy.py` runs `bin/t2-deploy` from its own
+- **Merged changes release and deploy themselves.** `autodeploy.py` runs `bin/t2-deploy` from its own
   timer, with no model involved. Keep its guards (run times, run lock, one try per version,
   `factory:paused`), and never give the agent a tool that releases or deploys.
+- **Never write a full version in a file.** `versions.py` counts the last number from the release tags,
+  after the merge. A pull request raises the first two, in `VERSION`, only for a feature or a breaking
+  change. A repository that still has a version in `pyproject.toml` works the same: its last number is
+  ignored.
 - **`policy.py` decides what the factory does alone.** Categories 3 to 5 always wait for the operator's
   merge; never add a setting that changes that. A new module that guards something goes in its
   `_GUARDED` list. The Builder (`builder.py`) builds only issues from the operator's login (their own,
-  and the Finder's), merges only the exact commit it pushed, and never writes code in the
-  repositories that trade.
+  and the Finder's), merges only the exact commit it pushed or, for a Dependabot update of
+  a pinned action, the exact commit it checked, and never writes code in the repositories that trade.
 - **Nothing private reaches a public issue.** The Finder (`finder.py`) posts only text that passes
   `Private.refusal`, and code picks the labels. Never loosen a check to get an issue through, never
   give its model a tool, and never log what it read or wrote.

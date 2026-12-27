@@ -62,6 +62,9 @@ Every run writes one JSON file, including runs that fail, skip or crash:
 }
 ```
 
+`version` is `T2_VERSION` if it is set: `bin/t2-deploy` puts the deployed release in each service. Without
+it, for example in a development checkout, it is the installed package's version.
+
 `dry_run` is `null` for droids that never trade (`t2-bb8`, `t2-3po`, `t2-r2`). `errors` never holds
 secrets: crashes are recorded by exception type only.
 

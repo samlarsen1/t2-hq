@@ -119,11 +119,15 @@ way back. An accepted `t2-3po` suggestion arrives as a pull request there too, o
 set and only while GitHub says the repository is private. You always do the merging: nothing in T2 merges
 a change to `t2-config`.
 
+Each change that goes live is tagged with a version, such as `v1.0.3`. The last number counts itself. To
+start a new series after a bigger change, put its first two numbers in a file named `VERSION`, such as `1.1`.
+Without that file, the versions start at `v1.0.0`.
+
 Once merged, a change goes live by itself within about 10 minutes, or later if a droid is running or
 about to. It is checked first, by `t2-hq` and by the code of each droid that trades. If a check fails, the
 previous version stays live. The bot tells you either way. A changed schedule changes the timers too.
 
-To go back, revert the pull request, or run `bin/t2-deploy config <commit>` with an earlier commit. Without
+To go back, revert the pull request, or run `bin/t2-deploy config <version>` with an earlier one. Without
 the deploy runner, run `bin/t2-deploy config` after each merge, away from the droids' runs.
 
 ## Keeping it private

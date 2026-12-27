@@ -123,6 +123,17 @@ def test_a_merged_change_goes_live_with_its_timers(host: Host) -> None:
     assert host.head() == host.first and host.timers() == before
 
 
+def test_the_services_name_the_deployed_version(host: Host) -> None:
+    app = host.apps / "t2-k2"
+    git("init", "-q", "-b", "main", cwd=app)
+    git("add", "deploy", cwd=app)
+    git("commit", "-q", "-m", "first", cwd=app)
+    git("tag", "-a", "v0.4.7", "-m", "v0.4.7", cwd=app)
+    assert host.run("config").returncode == 0
+    assert 'Environment="T2_VERSION=0.4.7"' in (host.units / "t2k2.service").read_text()
+    assert "T2_VERSION" not in (host.units / "t2-hq.service").read_text()  # not a release
+
+
 def test_an_invalid_change_leaves_everything_as_it_was(host: Host) -> None:
     assert host.run("config").returncode == 0
     host.systemctl()

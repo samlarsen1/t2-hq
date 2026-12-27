@@ -76,8 +76,8 @@ def test_says_what_each_droid_needs(estate: Path) -> None:
     code, found = pending(estate)
     assert code == 0
     assert found == {
-        "t2-d2": "v0.10.0 is merged, not released: t2-deploy release t2-d2 v0.10.0",
-        "t2-k2": "up to date (v0.1.0); 1 commit(s) on main without a version bump",
+        "t2-d2": "v0.10.0 is merged, not released: t2-deploy release t2-d2",
+        "t2-k2": "v0.1.1 is merged, not released: t2-deploy release t2-k2",
         "t2-bb8": "up to date (v0.1.0)",
         "t2-3po": "v0.2.0 is released, v0.1.0 is deployed: t2-deploy deploy t2-3po v0.2.0",
         "t2-r2": "v0.1.0 is released, nothing is deployed: t2-deploy deploy t2-r2 v0.1.0",

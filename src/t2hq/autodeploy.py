@@ -1,8 +1,11 @@
-"""Release and deploy merged version bumps, on a timer of its own (``t2-hq auto-deploy``).
+"""Release and deploy what is merged, on a timer of its own (``t2-hq auto-deploy``).
 
 The operator's merge is the approval. No model is involved. The work is done by ``bin/t2-deploy``
 in this app's own clones under ``var/deploy-src``, never in a development checkout. Each result is
 written to ``var/deploys``, and the orchestrator sends it to the operator.
+
+Each merge that changes what gets deployed becomes a new version, counted from the release tags
+(``versions``). Only a version is ever deployed. Documents and tests alone make none.
 
 A version is tried once. If its release or deploy fails, or the operator goes back to an older
 version afterwards, it is left alone until ``main`` changes.
@@ -14,8 +17,6 @@ import fcntl
 import json
 import logging
 import os
-import re
-import tomllib
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -23,6 +24,17 @@ from typing import Any
 
 from .droids import DROIDS, DroidError, Droids, ProcessResult, Runner, run_process
 from .pulls import Pulls, PullsError
+from .versions import (
+    FILE,
+    PROJECTS,
+    VersionError,
+    following,
+    gets_deployed,
+    latest,
+    project_series,
+    series,
+    version_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,19 +46,12 @@ CONFIG_READERS = ("t2-d2", "t2-k2", "t2-3po")
 # A droid isn't deployed this close to one of its scheduled runs.
 BEFORE_RUN = timedelta(minutes=15)
 AFTER_RUN = timedelta(minutes=10)
-TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 RELEASE_TIMEOUT = 1200.0
 DEPLOY_TIMEOUT = 600.0
 
 
 class DeployError(Exception):
     """A step failed. The message is for the operator."""
-
-
-def version_key(tag: str) -> tuple[int, ...]:
-    """``v1.10.0`` as numbers that compare. Empty, so lowest, if it isn't a release tag."""
-    match = TAG.match(tag)
-    return tuple(int(part) for part in match.groups()) if match else ()
 
 
 def write_result(results: Path, name: str, text: str) -> None:
@@ -173,6 +178,35 @@ class AutoDeploy:
         await self._git(repo, "checkout", "--quiet", "--force", "-B", "main", "origin/main")
         return repo
 
+    async def _changed(self, repo: Path, old: str, new: str) -> bool:
+        """Whether files that matter to a deployed app differ between two commits."""
+        paths = await self._git(repo, "diff", "--name-only", "--no-renames", "-z", old, new)
+        return any(gets_deployed(path) for path in paths.split("\0") if path)
+
+    @staticmethod
+    def _series(repo: Path) -> tuple[int, int]:
+        try:
+            if (repo / FILE).is_file():
+                return series((repo / FILE).read_text(encoding="utf-8"))
+            project = next((repo / path for path in PROJECTS if (repo / path).is_file()), None)
+            if project is None:
+                raise VersionError(f"no {FILE} file")
+            return project_series(project.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise DeployError(f"can't read the version ({type(exc).__name__})") from None
+        except VersionError as exc:
+            raise DeployError(str(exc)) from None
+
+    async def _config_series(self, app: Path, commit: str, released: str) -> tuple[int, int]:
+        """What ``VERSION`` says. Without one, the series goes on, or starts at 1.0."""
+        if not await self._git(app, "ls-tree", "--name-only", commit, FILE):
+            last = version_key(released) or (1, 0)
+            return last[0], last[1]
+        try:
+            return series(await self._git(app, "show", f"{commit}:{FILE}"))
+        except VersionError as exc:
+            raise DeployError(str(exc)) from None
+
     async def _busy(self, name: str) -> bool:
         if name not in DROIDS:
             return False
@@ -188,27 +222,21 @@ class AutoDeploy:
         return await self.pulls.has_open_issue(await self.pulls.owner(), "t2-hq", "factory:paused")
 
     async def update(self, name: str) -> None:
-        """Release and deploy the app if ``main`` has a newer version than the one deployed."""
+        """Release what ``main`` has beyond the latest version, and deploy the latest version."""
         app = self.droids.apps_dir.resolve() / name
         if not (app / ".git").exists():
             return  # the first deploy is the operator's
         repo = await self._sync(name, app)
         commit = await self._git(repo, "rev-parse", "HEAD")
-        where = "services/scheduler/pyproject.toml" if name == "t2-d2" else "pyproject.toml"
-        try:
-            project = tomllib.loads((repo / where).read_text(encoding="utf-8"))
-            merged = f"v{project['project']['version']}"
-        except (OSError, ValueError, KeyError) as exc:
-            raise DeployError(f"can't read the version in {where} ({type(exc).__name__})") from None
-        tags = (await self._git(repo, "tag", "--list", "v*")).splitlines()
-        released = max((tag for tag in tags if version_key(tag)), key=version_key, default="")
+        released = latest((await self._git(repo, "tag", "--list", "v*")).split())
         deployed = await self._git(app, "describe", "--tags", "--always")
         now, state = version_key(deployed), self._state().get(name, {})
         if not now:
             logger.warning("auto_deploy_skipped app=%s reason=%s isn't a release", name, deployed)
             return
 
-        if version_key(merged) > version_key(released):
+        if await self._changed(repo, released, commit):
+            merged = following(self._series(repo), released)
             if state.get("release_commit") == commit:
                 return
             self._remember(name, release_commit=commit)
@@ -253,13 +281,17 @@ class AutoDeploy:
         app = self.droids.apps_dir.resolve() / CONFIG
         if not (app / ".git").exists():
             return
-        await self._git(app, "fetch", "--quiet", "origin")
+        await self._git(app, "fetch", "--quiet", "--tags", "origin")
         merged = await self._git(app, "rev-parse", "origin/main")
         live = await self._git(app, "rev-parse", "HEAD")
         if merged == live:
             self._remember(CONFIG, tried=merged)
             return
         if self._state().get(CONFIG, {}).get("tried") == merged:
+            return
+        released = latest((await self._git(app, "tag", "--list", "v*")).split())
+        if not await self._changed(app, released or live, merged):
+            self._remember(CONFIG, tried=merged)
             return
         for name in CONFIG_READERS:
             if await self._busy(name):
@@ -268,19 +300,27 @@ class AutoDeploy:
                 )
                 return
         self._remember(CONFIG, tried=merged)
+        old = await self._git(app, "describe", "--tags", "--always")
         try:
+            version = following(await self._config_series(app, merged, released), released)
             await self._tool("config", merged, timeout=DEPLOY_TIMEOUT)
         except DeployError as exc:
             self._report(
                 CONFIG,
-                f"❌ {CONFIG} {merged[:7]} isn't live, so {live[:7]} is still used.\n{exc}\n"
+                f"❌ {CONFIG} {merged[:7]} isn't live, so {old} is still used.\n{exc}\n"
                 "It is tried again when its main changes.",
             )
             return
+        text = f"🚀 {CONFIG} {version} is live (was {old})."
+        try:
+            # Only what passed its checks and went live becomes a version.
+            await self._git(app, "tag", "-a", version, "-m", f"{CONFIG} {version}", merged)
+            await self._git(app, "push", "--quiet", "origin", f"refs/tags/{version}")
+        except DeployError as exc:
+            text += f"\nIts tag couldn't be pushed: {exc}"
+        back = old if version_key(old) else live[:7]
         self._report(
-            CONFIG,
-            f"🚀 {CONFIG} {merged[:7]} is live (was {live[:7]}).\n"
-            f"To go back: bin/t2-deploy config {live[:7]}, or revert the pull request.",
+            CONFIG, f"{text}\nTo go back: bin/t2-deploy config {back}, or revert the pull request."
         )
 
     async def run_once(self) -> bool:

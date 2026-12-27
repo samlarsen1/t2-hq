@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from t2hq.builder import Builder, Issue, find_claude, problem, raised, wants_building
+from t2hq.builder import Builder, Issue, find_claude, problem, wants_building
 from t2hq.droids import DroidError, Droids, ProcessResult, run_process
 from t2hq.policy import REPOS, TRADING_REPOS, Category
 from t2hq.pulls import Pulls, PullsError
@@ -35,6 +35,8 @@ class FakePulls(Pulls):
         self.bodies: list[str] = []
         self.closed_branches: set[str] = set()
         self.refuse_merge = False
+        self.updates: dict[str, dict[str, Any]] = {}  # Dependabot's, by repository
+        self.api: dict[str, Any] = {}
 
     async def owner(self) -> str:
         return "owner"
@@ -65,6 +67,18 @@ class FakePulls(Pulls):
                 names = self.labels(int(args[2])) | {option["--add-label"]}
                 names -= {option["--remove-label"]}
                 self.issues[int(args[2]) - 1]["labels"] = [{"name": n} for n in sorted(names)]
+            case ("api", _):
+                return json.dumps(self.api[args[1]])
+            case ("pr", "list") if "--author" in option:
+                assert option["--author"] == "app/dependabot"
+                update = self.updates.get(option["-R"].split("/")[1])
+                return json.dumps([update] if update and update["state"] == "OPEN" else [])
+            case ("pr", "merge") if args[2] == "17":
+                update = self.updates[option["-R"].split("/")[1]]
+                if self.refuse_merge:
+                    raise PullsError("not allowed")
+                assert option["--match-head-commit"] == update["headRefOid"]
+                update["state"] = "MERGED"
             case ("pr", "list"):
                 return json.dumps([1] if option["--head"] in self.closed_branches else [])
             case ("pr", "create"):
@@ -213,7 +227,7 @@ async def test_an_improvement_is_built_checked_and_merged(setup: Setup) -> None:
 
     branch = f"task/issue-{number}-tidy-the-ledger"
     assert setup.show("t2-r2", branch, "src/a.py") == "two 2"  # the second round's
-    assert 'version = "1.2.4"' in setup.show("t2-r2", branch, "pyproject.toml")
+    assert 'version = "1.2.3"' in setup.show("t2-r2", branch, "pyproject.toml")
     assert "changed" in setup.show("t2-r2", branch, "uv.lock")
     assert "FAILED test_x" in setup.prompts[1] and "FAILED" not in setup.prompts[0]
     assert setup.pulls.labels(number) >= {"in-review"}
@@ -349,7 +363,7 @@ async def test_vulnerable_packages_are_upgraded(setup: Setup) -> None:
     assert "uv lock --quiet --upgrade-package lib" in setup.sandbox.scripts
     pull = setup.pulls.pulls["1"]
     assert pull["title"] == "Upgrade lib to fix known vulnerabilities"
-    assert 'version = "1.2.4"' in setup.show("t2-hq", pull["branch"], "pyproject.toml")
+    assert 'version = "1.2.3"' in setup.show("t2-hq", pull["branch"], "pyproject.toml")
     assert "CVE-1" in setup.pulls.bodies[0] and "CVE-2" not in setup.pulls.bodies[0]
     assert "CVE-2" in setup.messages()[0] and not setup.prompts
     scans = len(setup.sandbox.scripts)
@@ -402,9 +416,26 @@ async def test_a_strangers_issue_never_reaches_claude(setup: Setup) -> None:
     assert not setup.prompts and len(setup.messages()) == 1
 
 
-def test_versions() -> None:
-    assert raised("1.2.9", Category.PATCH) == "1.2.10"
-    assert raised("1.2.9", Category.FEATURE) == "1.3.0"
+@pytest.mark.parametrize(
+    ("label", "version"), [("cat:2-improvement", "1.9"), ("cat:3-feature", "1.10")]
+)
+async def test_only_a_feature_raises_a_version_file(setup: Setup, label: str, version: str) -> None:
+    work = setup.root / "seed/t2-r2"
+    (work / "VERSION").write_text("1.9\n")
+    git("add", ".", cwd=work)
+    git("commit", "-q", "-m", "version", cwd=work)
+    git("push", "-q", str(setup.root / "remotes/owner/t2-r2.git"), "main", cwd=work)
+
+    def write(tree: Path) -> None:
+        (tree / "src/a.py").write_text("two\n")
+        (tree / "VERSION").write_text("7.0\n")  # what the model says doesn't matter
+
+    setup.write = write
+    setup.pulls.issue(label, "accepted", "repo:t2-r2")
+    assert await setup.make().run_once()
+    branch = setup.pulls.pulls["1"]["branch"]
+    assert setup.show("t2-r2", branch, "VERSION") == version
+    assert 'version = "1.2.3"' in setup.show("t2-r2", branch, "pyproject.toml")
 
 
 def test_finds_claude_under_a_version_manager(
@@ -437,3 +468,83 @@ def test_the_sandbox_hides_the_home_directory(tmp_path: Path) -> None:
     assert result.stderr.count("No such file or directory") == 3
     assert "secret" not in result.stdout and "HOME=/tmp" in result.stdout
     assert "UV_PYTHON=3.12" in result.stdout and "UV_CONCURRENT_BUILDS=1" in result.stdout
+
+
+def dependabot(pulls: FakePulls, repo: str = "t2-3po") -> tuple[dict[str, Any], dict[str, Any]]:
+    """An open update of one pinned action. Returns the pull request and its changed file."""
+    old, new = "a" * 40, "b" * 40
+    pull = {
+        **{"state": "OPEN", "number": 17, "title": "Bump some/action", "url": "https://x/17"},
+        **{"author": {"login": "app/dependabot"}, "isDraft": False, "isCrossRepository": False},
+        **{"baseRefName": "main", "headRefName": "dependabot/github_actions/some/action-1.3.0"},
+        **{"headRefOid": "c" * 40, "mergeable": "MERGEABLE", "statusCheckRollup": GREEN},
+    }
+    file = {
+        **{"filename": ".github/workflows/ci.yml", "status": "modified"},
+        **{"additions": 1, "deletions": 1},
+        "patch": f"@@ -1 +1 @@\n-  uses: some/action@{old} # v1.2.3\n"
+        f"+  uses: some/action@{new} # v1.3.0",
+    }
+    commit = {
+        **{"author": {"login": "dependabot[bot]"}, "committer": {"login": "web-flow"}},
+        "commit": {"verification": {"verified": True}},
+    }
+    path = f"repos/owner/{repo}/pulls/17"
+    pulls.updates[repo] = pull
+    pulls.api[f"{path}/commits?per_page=100"] = [commit]
+    pulls.api[f"{path}/files?per_page=100"] = [file]
+    pulls.api["repos/some/action/commits/v1.3.0"] = {"sha": new}
+    return pull, file
+
+
+async def test_a_dependabot_update_merges_itself_once_its_checks_pass(setup: Setup) -> None:
+    pull, _ = dependabot(setup.pulls)
+    pull["statusCheckRollup"] = [{"conclusion": ""}]
+    builder = setup.make(Category.PATCH)
+    assert await builder.run_once() and setup.pulls.merges() == 0  # still running
+    pull["statusCheckRollup"] = GREEN
+    assert await builder.run_once() and await builder.run_once()
+    assert setup.pulls.merges() == 1
+    [message] = setup.messages()
+    assert "t2-3po #17 merged itself (Category 1: patch, from Dependabot)" in message
+
+
+async def test_a_dependabot_update_follows_the_same_switches(setup: Setup) -> None:
+    dependabot(setup.pulls)
+    dependabot(setup.pulls, "t2-d2")
+    await setup.make().run_once()
+    await setup.make(Category.IMPROVEMENT).run_once()
+    assert setup.pulls.merges() == 0
+    await setup.make(Category.PATCH).run_once()
+    assert setup.pulls.updates["t2-3po"]["state"] == "MERGED"
+    assert setup.pulls.updates["t2-d2"]["state"] == "OPEN"  # it places orders
+
+
+@pytest.mark.parametrize("case", ["person", "unsigned", "code", "major", "wrong commit"])
+async def test_an_unusual_dependabot_update_is_the_operators(setup: Setup, case: str) -> None:
+    _, file = dependabot(setup.pulls)
+    [commit] = setup.pulls.api["repos/owner/t2-3po/pulls/17/commits?per_page=100"]
+    if case == "person":
+        commit["author"] = {"login": "someone"}
+    elif case == "unsigned":
+        commit["commit"]["verification"]["verified"] = False
+    elif case == "code":
+        file["filename"] = "src/a.py"
+    elif case == "major":
+        file["patch"] = file["patch"].replace("v1.3.0", "v2.0.0")
+    else:
+        setup.pulls.api["repos/some/action/commits/v1.3.0"] = {"sha": "d" * 40}
+    builder = setup.make(Category.PATCH)
+    assert await builder.run_once() and await builder.run_once()
+    assert setup.pulls.merges() == 0
+    [message] = setup.messages()  # told once
+    assert "t2-3po #17 is yours to merge" in message
+
+
+async def test_a_refused_dependabot_merge_is_not_repeated(setup: Setup) -> None:
+    dependabot(setup.pulls)
+    setup.pulls.refuse_merge = True
+    builder = setup.make(Category.PATCH)
+    assert await builder.run_once() and await builder.run_once()
+    assert setup.pulls.merges() == 1
+    assert "so it's yours" in setup.messages()[0]
