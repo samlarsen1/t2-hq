@@ -1632,7 +1632,6 @@ wheels = [
 
 [[package]]
 name = "t2-hq"
-version = "0.13.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },

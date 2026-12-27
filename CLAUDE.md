@@ -35,8 +35,7 @@ directory:
   `factory:paused`), and never give the agent a tool that releases or deploys.
 - **Never write a full version in a file.** `versions.py` counts the last number from the release tags,
   after the merge. A pull request raises the first two, in `VERSION`, only for a feature or a breaking
-  change. A repository that still has a version in `pyproject.toml` works the same: its last number is
-  ignored.
+  change.
 - **`policy.py` decides what the factory does alone.** Categories 3 to 5 always wait for the operator's
   merge; never add a setting that changes that. A new module that guards something goes in its
   `_GUARDED` list. The Builder (`builder.py`) builds only issues from the operator's login (their own,

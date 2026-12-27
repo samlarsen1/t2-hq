@@ -1,6 +1,6 @@
 [project]
 name = "t2-hq"
-version = "0.13.0"
+dynamic = ["version"]
 description = "Orchestrator for the T2 droids: Telegram, status, dry runs and strategy advice"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -19,6 +19,11 @@ t2-hq = "t2hq.cli:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.version]
+# The first two numbers. The release tags count the last one (see CLAUDE.md).
+path = "VERSION"
+pattern = '(?P<version>\d+\.\d+)'
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/t2hq"]
 
@@ -33,6 +38,8 @@ dev = [
 ]
 
 [tool.uv]
+# Rebuild the installed package when VERSION changes too
+cache-keys = [{ file = "pyproject.toml" }, { file = "VERSION" }]
 # Supply-chain cooldown, matching the droids: ignore versions published in the last 7 days
 exclude-newer = "7 days"
 
