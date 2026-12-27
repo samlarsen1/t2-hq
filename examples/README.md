@@ -21,7 +21,7 @@ t2/
 
 | File | `t2-d2` (buys) | `t2-k2` (sells) | `t2-3po` (advises) | `t2-hq` (hub) |
 |---|---|---|---|---|
-| `stocks.yaml` | yes | Yahoo symbols only | yes | yes |
+| `stocks.yaml` | yes | each stock's mode, and Yahoo symbols | yes | yes |
 | `schedules.yaml` | yes | | yes | yes |
 | `strategy.yaml` | `buy` | `sell` | yes | yes |
 | `thesis.md` | | | yes | |
@@ -31,6 +31,20 @@ t2/
 **`buy` and `sell` share nothing**, even where names look alike. `t2-d2` and `t2-k2` smooth the RSI
 differently, so the same prices give different numbers, and they count an order's age differently.
 One shared value would look tidy and mean two things.
+
+**Sell more of some stocks than others** with the optional `sell.by_strategy`. For the stocks on a mode it
+names, `t2-k2` uses these amounts instead of the ones in `sell.harvest`:
+
+```yaml
+sell:
+  by_strategy:
+    aggressive:
+      gain_fraction: 0.1            # sell this share of the gain
+      max_position_sell_pct: 5.0    # never more of a holding than this in one run
+```
+
+Stocks on any other mode, and holdings that aren't in `stocks.yaml`, use `sell.harvest`. Moving a stock to
+another mode then changes both how it is bought and how much of it is sold.
 
 **Keep the four mode names** (`deep_value`, `mild`, `moderate`, `aggressive`): `t2-3po` knows them by
 name. Their numbers are yours to change.

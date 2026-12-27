@@ -78,6 +78,20 @@ def test_mistakes_are_found(
     assert any(problem in found for found in problems), problems
 
 
+def test_the_amount_sold_can_depend_on_the_mode(folder: ConfigFolder) -> None:
+    amounts = "{ gain_fraction: 0.1, max_position_sell_pct: 5.0 }"
+    _edit(folder, "strategy.yaml", "\nsell:\n", f"\nsell:\n  by_strategy:\n    mild: {amounts}\n")
+    assert check_folder(folder, EXAMPLES) == []
+
+    _edit(folder, "strategy.yaml", f"    mild: {amounts}", f"    mlid: {amounts}")
+    assert check_folder(folder, EXAMPLES) == [
+        "strategy.yaml: sell.by_strategy names the mode 'mlid', not in buy.modes"
+    ]
+    _edit(folder, "strategy.yaml", amounts, "{ gain_fraction: 0.1 }")
+    [problem] = check_folder(folder, EXAMPLES)
+    assert "sell.by_strategy.mlid.max_position_sell_pct" in problem
+
+
 def test_an_empty_thesis_is_found(folder: ConfigFolder) -> None:
     folder.file("thesis.md").write_text("\n")
     assert check_folder(folder, EXAMPLES) == ["thesis.md: is empty"]
