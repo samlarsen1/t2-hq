@@ -50,7 +50,7 @@ Things that matter for the design:
   proposals are gitignored in every repo. Deployed apps write them under `var/`.
 - **`t2-bb8` is conservative with the API key:** at most one harvest per 20 hours, retries never
   inside an endpoint's rate-limit window, three attempts at most.
-- **`t2-3po` reads `../t2-d2/config/stocks.yaml` by relative path.** That works in both
+- **Before `t2-config`, `t2-3po` read `../t2-d2/config/stocks.yaml` by relative path.** That works in both
   `$T2_SRC` and `$T2_APPS` as long as the repos sit side by side.
 - All droids need Python 3.12.
 
@@ -161,15 +161,15 @@ and suggest changes.
 
 | Source | Used for |
 |---|---|
-| `t2-d2/config/stocks.yaml` | which stocks are traded and each one's mode (`deep_value`, `mild`, `moderate`, `aggressive`) |
-| `t2-d2/config/strategy.yaml` | what each mode does: dip thresholds, position and cash limits |
-| `t2-d2/config/schedules.yaml` | when sessions run |
-| `t2-k2/config/strategy.yaml` | overbought signals and harvest sizes |
+| `t2-config/stocks.yaml` | which stocks are traded and each one's mode (`deep_value`, `mild`, `moderate`, `aggressive`) |
+| `t2-config/strategy.yaml`, `buy` | what each mode does: dip thresholds, position and cash limits |
+| `t2-config/schedules.yaml` | when sessions run |
+| `t2-config/strategy.yaml`, `sell` | overbought signals and harvest sizes |
 | `t2-bb8` instrument data | which instruments exist on Trading212, with their exact tickers |
 | run reports from `t2-d2` and `t2-k2` | what the rules did: buys, sells, skips and the reasons |
 | Trading212 portfolio (GET only) | current weights and cash |
 | Yahoo Finance | prices, volatility, fundamentals |
-| `theses/macro/core.md` | what the portfolio is for |
+| `t2-config/thesis.md` | what the portfolio is for |
 
 When deployed, these are the sibling folders in `$T2_APPS`, so it reviews the configuration that
 is running. Paths are settings with those defaults.
@@ -697,8 +697,8 @@ the deployed service before step 2.
 13. **Private configuration** ([#41](https://github.com/samlarsen1/t2-hq/issues/41),
     [decision 002](docs/decisions/002-private-configuration.md)): the format, examples and check
     *(done: `t2-hq` 0.9.0)*; the private `t2-config` *(done)*; `t2-k2` 0.3.0 and `t2-d2` 0.5.1 read it
-    *(done)*; `t2-hq` deploys it and opens suggestions there *(in review: `t2-hq` 0.10.0)*; `t2-3po` reads
-    it; then switch over.
+    *(done)*; `t2-hq` deploys it and opens suggestions there *(done: `t2-hq` 0.10.0)*; `t2-3po` 0.7.0
+    reads it *(done)*; switched over on 2026-12-26, and the real files removed from the public repositories.
 
 ### Rolling out step 2
 

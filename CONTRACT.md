@@ -97,8 +97,7 @@ copied unchanged into each:
 - Each run report records `summary()`: the folder's name, whether it is the examples, and its Git commit.
 - Nothing from the folder goes into a public issue, pull request, commit or test.
 
-The droids adopt this one at a time ([#41](https://github.com/samlarsen1/t2-hq/issues/41)); `bin/t2-config
-check` shows which have.
+`bin/t2-config check` shows whether each app's copies match.
 
 ## Deployment
 

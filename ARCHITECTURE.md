@@ -153,11 +153,11 @@ flowchart LR
     env["each app's .env<br/>written by the operator"] -.-> apps
 ```
 
-Deployed apps sit side by side, so `t2-3po` reads `../t2-d2/config/` and `../t2-k2/config/`: the
-configuration that is actually running, not a development branch.
+Deployed apps sit side by side, so `t2-3po` reads the run reports of the droids that are actually running,
+not of a development branch.
 
-That configuration is moving to one private folder beside the apps, `t2-config`, which each app finds
+What is traded, when and why is in one private folder beside the apps, `t2-config`, which each app finds
 through `T2_CONFIG_DIR` ([decision 002](docs/decisions/002-private-configuration.md)). It is set once, in
 `~/.config/t2/deploy.conf`. `bin/t2-deploy config` checks a merged change, makes it live and writes the
-units again; the deploy runner does that after each merge, away from the droids' runs. Until the setting is
-there, the droids read their own files.
+units again; the deploy runner does that after each merge, away from the droids' runs. Without the setting,
+each app uses made-up examples and places no real orders.
