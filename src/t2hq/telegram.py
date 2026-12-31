@@ -6,6 +6,7 @@ The bot token is part of every request URL, so errors never include the URL or t
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -86,6 +87,35 @@ def split_message(text: str, limit: int = MAX_MESSAGE) -> list[str]:
     return [chunk.rstrip("\n") or "." for chunk in chunks]
 
 
+class StyledText(str):
+    """A message to send with its headings and labels in bold. The text itself stays plain."""
+
+
+# A label ends in a colon, at the start of a line (after any emoji) or after a " · ".
+_LABEL = re.compile(r"(?:^[^\w\n]*| · )(\w[^:·\n]{0,60}:)(?=\s|$)", re.MULTILINE)
+
+
+def _utf16(text: str) -> int:
+    """Length as Telegram counts it: most emojis count as two."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def bold_entities(text: str) -> list[dict[str, Any]]:
+    """Where Telegram should use bold: every label, and the first line if it has none.
+
+    Entities are used rather than HTML or Markdown, so nothing in the text needs escaping and no
+    character in it can break the message.
+    """
+    spans = [match.span(1) for match in _LABEL.finditer(text)]
+    first = text.split("\n", 1)[0]
+    if first and not any(start < len(first) for start, _ in spans):
+        spans.insert(0, (0, len(first)))
+    return [
+        {"type": "bold", "offset": _utf16(text[:start]), "length": _utf16(text[start:end])}
+        for start, end in spans
+    ]
+
+
 class Telegram:
     def __init__(self, token: str, http: httpx.AsyncClient | None = None) -> None:
         self._base = f"{API}/bot{token}"
@@ -148,7 +178,10 @@ class Telegram:
         return [Update.parse(raw) for raw in result]
 
     async def send(self, chat_id: int, text: str, buttons: Buttons | None = None) -> int:
-        """Send plain text, split if long; buttons go on the last part. Returns its message id."""
+        """Send text, split if long; buttons go on the last part. Returns its message id.
+
+        A ``StyledText`` gets its headings and labels in bold; anything else is sent as it is.
+        """
         message_id = 0
         parts = split_message(text)
         for index, part in enumerate(parts):
@@ -157,6 +190,8 @@ class Telegram:
                 "text": part,
                 "disable_web_page_preview": True,
             }
+            if isinstance(text, StyledText):
+                params["entities"] = bold_entities(part)
             if buttons and index == len(parts) - 1:
                 params["reply_markup"] = _keyboard(buttons)
             result = await self._call("sendMessage", **params)

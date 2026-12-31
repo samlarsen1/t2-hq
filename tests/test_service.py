@@ -286,8 +286,9 @@ async def test_watch_sends_each_reviewed_stock_then_the_failure(
 
     texts = [message for message, _ in bot.sent]
     assert len(texts) == 2
-    assert texts[0].splitlines()[:2] == [
+    assert texts[0].splitlines()[:3] == [
         "🔭 T2-3PO review",
+        "",
         "CWR Ceres Power: HOLD at 2.5% (VALIDATED_WITH_RISKS, GROWTH)",
     ]
     assert texts[1].startswith("⚠️ t2-3po review: failed")
@@ -299,7 +300,7 @@ def test_review_messages_are_capped_and_only_for_reviews() -> None:
     [message] = review_messages(long)
     lines = message.splitlines()
     assert lines[0] == "🔭 T2-3PO review (dry run)"
-    assert len(lines) == 1 + 5 and all(len(line) <= 200 for line in lines)
+    assert len(lines) == 2 + 5 and all(len(line) <= 200 for line in lines)
     advise = _review()
     advise["command"] = "advise"
     assert review_messages(advise) == []
@@ -325,7 +326,7 @@ async def test_watch_sends_a_finished_holdings_check_once(
     await orchestrator.watch_once()
     await orchestrator.watch_once()
     texts = [message for message, _ in bot.sent]
-    assert texts[0] == "🗂 T2-3PO holdings check\n2027-01: 9 of 9 assessed."
+    assert texts[0] == "🗂 T2-3PO holdings check\n\n2027-01: 9 of 9 assessed."
     # Three to a message, not one message for each.
     assert len(texts) == 1 + 3 and all(len(text) < 4096 for text in texts)
     assert sum(text.count(summary) for text in texts) == 9

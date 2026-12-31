@@ -9,7 +9,7 @@ from typing import Any
 
 from .droids import report_summary
 from .policy import config_category
-from .telegram import Buttons
+from .telegram import Buttons, StyledText
 
 ACCEPT = "acc"
 REJECT = "rej"
@@ -30,7 +30,7 @@ def advice_messages(run: dict[str, Any]) -> list[tuple[str, Buttons | None]]:
     dropped = run.get("dropped") or []
     if dropped:
         header += f"\n\n{len(dropped)} draft(s) were dropped by the checks; see the report."
-    messages: list[tuple[str, Buttons | None]] = [(header, None)]
+    messages: list[tuple[str, Buttons | None]] = [(StyledText(header), None)]
     for number, s in enumerate(suggestions, start=1):
         evidence = "\n".join(f"- {item}" for item in s.get("evidence") or [])
         category = config_category(str(s.get("file") or ""))
@@ -54,7 +54,7 @@ def advice_messages(run: dict[str, Any]) -> list[tuple[str, Buttons | None]]:
             [("📝 Open PR", f"{OPEN_PR}:{s.get('id')}")],
             [("✅ Accept", f"{ACCEPT}:{s.get('id')}"), ("❌ Reject", f"{REJECT}:{s.get('id')}")],
         ]
-        messages.append((text, buttons))
+        messages.append((StyledText(text), buttons))
     return messages
 
 
@@ -103,14 +103,14 @@ def holdings_messages(report: dict[str, Any]) -> list[str]:
     if not isinstance(message, str) or not message.strip():
         return []
     label = "🗂 T2-3PO holdings check" + (" (dry run)" if report.get("dry_run") else "")
-    messages = [f"{label}\n{message.strip()[:MESSAGE_CHARS]}"]
+    messages = [f"{label}\n\n{message.strip()[:MESSAGE_CHARS]}"]
     group = ""
     for summary in _stock_summaries(result):
         if group and len(group) + len(summary) > GROUP_CHARS:
             messages.append(group)
             group = ""
         group += ("\n\n" if group else "") + summary
-    return [*messages, group] if group else messages
+    return [StyledText(text) for text in [*messages, group] if text]
 
 
 def review_messages(report: dict[str, Any]) -> list[str]:
@@ -121,7 +121,9 @@ def review_messages(report: dict[str, Any]) -> list[str]:
     if report.get("droid") != "t2-3po" or report.get("command") != "review":
         return []
     label = "T2-3PO review (dry run)" if report.get("dry_run") else "T2-3PO review"
-    return [f"🔭 {label}\n{summary}" for summary in _stock_summaries(report.get("result"))]
+    return [
+        StyledText(f"🔭 {label}\n\n{summary}") for summary in _stock_summaries(report.get("result"))
+    ]
 
 
 def failure_alert(report: dict[str, Any]) -> str:
