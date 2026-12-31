@@ -42,8 +42,8 @@ sell:
 Stocks on any other mode, and holdings that aren't in `stocks.yaml`, use `sell.harvest`. Moving a stock to
 another mode then changes both how it is bought and how much of it is sold.
 
-**Keep the four mode names** (`deep_value`, `mild`, `moderate`, `aggressive`): `t2-3po` knows them by
-name. Their numbers are yours to change.
+**The modes are yours.** Change their numbers, rename them or add your own: `t2-3po` reads their names and
+descriptions from `strategy.yaml` each time it runs. Every `strategy` in `stocks.yaml` must be one of them.
 
 ## One setting: `T2_CONFIG_DIR`
 
