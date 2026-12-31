@@ -266,7 +266,8 @@ with their source), the expected effect, the main risk, and a confidence level.
 
 - **Button, not tool.** Each suggestion in the digest has 📝 Open PR, ✅ Accept and ❌ Reject.
   Pushing to GitHub is an outward action, so only the button (or `t2-hq open-pr <id>`) starts
-  it; the agent has no `open_config_pr` tool.
+  it; the agent has no `open_config_pr` tool. *Since then:* a change of strategy from a daily review
+  opens its own pull request, on the private `t2-config` only. The operator's merge is the approval.
 - **Code writes the change** (`configedit.py`): small line edits that keep comments and layout,
   then a check that the parsed file differs from the original by exactly the intended change,
   and that the current value is still what the suggestion saw. Removing a market's last stock

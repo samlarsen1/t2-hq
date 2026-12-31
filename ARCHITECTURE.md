@@ -94,6 +94,9 @@ sequenceDiagram
     Note over R,G: The change takes effect at the next deploy,<br/>which follows the merge.
 ```
 
+A change of strategy from a **daily review** skips steps 6 and 7: `t2-hq` opens the pull request at once, on the
+private `t2-config` only. Merging it is recorded in `t2-3po` as accepted, and closing it as rejected.
+
 ## The build loop
 
 ```mermaid
@@ -106,7 +109,7 @@ flowchart LR
     claude["Claude Code<br/>edits files, no shell"] --> check["checks in a sandbox<br/>no logins, no home"]
     check -->|"fails: up to 3 rounds"| claude
     check --> pr["pull request"]
-    advice["t2-3po suggestion<br/>(category 4 or 5)"] -->|"operator presses Open PR"| pr
+    advice["t2-3po suggestion<br/>(category 4 or 5)"] -->|"daily review, or<br/>operator presses Open PR"| pr
     pr -->|"1 and 2, if AUTO_MERGE allows"| main["main"]
     pr -->|"everything else: operator merges"| main
     main -->|"merge"| deploy["deploy runner"]

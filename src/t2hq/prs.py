@@ -4,8 +4,9 @@ Until ``T2_CONFIG_DIR`` is set, it goes to the droid's own repository, whose fil
 Once it is, nothing is sent unless GitHub says that the repository is private.
 
 Code, not the model, writes the change (``configedit``). The work happens in this app's own
-clones under ``var/repos``, never in a development checkout. Only the operator starts it, by
-pressing a button; the agent has no tool for it.
+clones under ``var/repos``, never in a development checkout. The operator starts it by pressing a
+button, or a change suggested by t2-3po's daily review starts it (``daily``), on the private
+repository only. The agent has no tool for it, and only the operator merges.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ class PullRequestError(Exception):
 class PullRequest:
     url: str
     created: bool
+    title: str = ""
 
 
 def repo_slug(remote_url: str) -> str:
@@ -66,14 +68,15 @@ def _title(change: Change) -> str:
     return f"Change {change.target} from {change.current} to {change.proposed}"
 
 
-def _body(suggestion: dict[str, Any], change: Change, private: bool) -> str:
+def _body(suggestion: dict[str, Any], change: Change, private: bool, daily: bool) -> str:
     evidence = "\n".join(f"- {item}" for item in suggestion.get("evidence") or [])
     category = config_category(change.file)
     return (
         (f"**{category.title}.** Needs the operator's approval.\n\n" if category else "")
         + f"Suggested by t2-3po (`{suggestion.get('id')}`, confidence "
-        f"{suggestion.get('confidence')}) and accepted by the operator in Telegram. "
-        "t2-hq applied the change to the file; the model wrote none of it.\n\n"
+        f"{suggestion.get('confidence')}) "
+        + ("in a daily review. " if daily else "and accepted by the operator in Telegram. ")
+        + "t2-hq applied the change to the file; the model wrote none of it.\n\n"
         f"**Change:** `{change.file}`: `{change.target}` "
         f"{change.current or '(new)'} → {change.proposed}\n\n"
         f"**Why:** {suggestion.get('rationale')}\n\n"
@@ -82,7 +85,13 @@ def _body(suggestion: dict[str, Any], change: Change, private: bool) -> str:
         f"**Risk:** {suggestion.get('risk')}\n\n"
         f"**Reviewer:** {suggestion.get('reviewer_note')}\n\n"
         + (
-            "After merging, it is checked and goes live by itself, away from the droids' runs.\n"
+            (
+                "**Merge** to accept it. **Close** to turn it down: it isn't suggested again for "
+                "90 days.\n\n"
+                if daily
+                else ""
+            )
+            + "After merging, it is checked and goes live by itself, away from the droids' runs.\n"
             if private
             else "The change takes effect after merging and redeploying: "
             "`bin/t2-deploy release` and `bin/t2-deploy deploy` in t2-hq.\n"
@@ -174,7 +183,7 @@ class PullRequests:
                 "--head",
                 branch,
                 "--state",
-                "all",
+                "open",
                 "--json",
                 "url",
                 "--jq",
@@ -184,8 +193,17 @@ class PullRequests:
         )
         return out or None
 
-    async def open(self, suggestion_id: str) -> PullRequest:
-        """Apply the suggestion on a ``task/3po-<id>`` branch and open a pull request."""
+    async def state(self, url: str) -> str:
+        """``OPEN``, ``MERGED`` or ``CLOSED``, from GitHub."""
+        self.repos_dir.mkdir(parents=True, exist_ok=True)
+        argv = [self.gh, "pr", "view", url, "--json", "state", "--jq", ".state"]
+        return await self._cmd(argv, self.repos_dir)
+
+    async def open(self, suggestion_id: str, daily: bool = False) -> PullRequest:
+        """Apply the suggestion on a ``task/3po-<id>`` branch and open a pull request.
+
+        ``daily`` is for one that no operator asked for, which only goes to the private repository.
+        """
         async with self._lock:
             suggestion = self.find_suggestion(suggestion_id)
             droid = str(suggestion.get("droid"))
@@ -201,6 +219,8 @@ class PullRequests:
             slug = repo_slug(remote)
             branch = f"task/3po-{suggestion_id}"
             self.repos_dir.mkdir(parents=True, exist_ok=True)
+            if folder is None and daily:
+                raise PullRequestError("there is no private t2-config to change")
             if folder is not None:
                 change = in_t2_config(droid, change)
                 await self._check_private(slug)
@@ -208,9 +228,10 @@ class PullRequests:
                 raise PullRequestError(
                     "the suggestion is for t2-config, but T2_CONFIG_DIR isn't set"
                 )
+            title = _title(change)
             existing = await self._existing(slug, branch)
             if existing:
-                return PullRequest(existing, created=False)
+                return PullRequest(existing, created=False, title=title)
 
             repo = await self._prepare(droid if folder is None else USUAL_NAME, slug)
             path = repo / change.file
@@ -221,7 +242,6 @@ class PullRequests:
             except OSError as exc:
                 raise PullRequestError(f"can't read {change.file} ({type(exc).__name__})") from None
 
-            title = _title(change)
             await self._git(repo, "checkout", "--quiet", "-B", branch)
             path.write_text(edited, encoding="utf-8")
             if folder is not None:
@@ -229,7 +249,8 @@ class PullRequests:
                 if problems:
                     raise PullRequestError(f"it would make t2-config invalid: {problems[0]}")
             await self._git(repo, "add", change.file)
-            message = f"{title}\n\nSuggested by t2-3po ({suggestion_id}); accepted via t2-hq."
+            how = "opened by t2-hq for review" if daily else "accepted via t2-hq"
+            message = f"{title}\n\nSuggested by t2-3po ({suggestion_id}); {how}."
             await self._git(repo, "commit", "--quiet", "-m", message)
             await self._git(
                 repo,
@@ -254,9 +275,9 @@ class PullRequests:
                     "--title",
                     title,
                     "--body",
-                    _body(suggestion, change, private=folder is not None),
+                    _body(suggestion, change, private=folder is not None, daily=daily),
                 ],
                 repo,
             )
             await self._git(repo, "checkout", "--quiet", "main")
-            return PullRequest(url.splitlines()[-1].strip(), created=True)
+            return PullRequest(url.splitlines()[-1].strip(), created=True, title=title)

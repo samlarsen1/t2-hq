@@ -24,6 +24,7 @@ case "$1 $2" in
   "repo view") cat "$dir/private" ;;
   "pr list") head="$(printf '%s\\n' "$@" | grep -A1 -- --head | tail -1)"
              [[ -f "$dir/pr-$(basename "$head")" ]] && cat "$dir/pr-$(basename "$head")"; exit 0 ;;
+  "pr view") cat "$dir/state" ;;
   "pr create") head="$(printf '%s\\n' "$@" | grep -A1 -- --head | tail -1)"
                echo "https://github.com/owner/t2-d2/pull/31" | tee "$dir/pr-$(basename "$head")" ;;
 esac
@@ -278,3 +279,35 @@ async def test_a_suggestion_for_the_private_files_waits_for_the_setting(
     suggest(apps, file="stocks.yaml")
     with pytest.raises(PullRequestError, match="T2_CONFIG_DIR isn't set"):
         await prs.open("0badc0de")
+
+
+async def test_a_daily_suggestion_only_goes_to_the_private_repository(
+    prs: PullRequests, github: Path, tmp_path: Path
+) -> None:
+    with pytest.raises(PullRequestError, match="no private t2-config"):
+        await prs.open("e3a79f4f", daily=True)
+    assert git("branch", "--list", "task/*", cwd=github / "owner/t2-d2.git") == ""
+    log = tmp_path / "bin/gh.log"
+    assert not log.exists() or "pr create" not in log.read_text()
+
+
+async def test_a_daily_suggestion_says_how_to_answer_it(
+    private_prs: PullRequests, github: Path, apps: Path, tmp_path: Path
+) -> None:
+    stocks = yaml.safe_load((apps / "t2-config/stocks.yaml").read_text())
+    [stock, *_] = stocks["markets"]["uk"]["tickers"]
+    new = "moderate" if stock["strategy"] != "moderate" else "mild"
+    suggest(apps, target=stock["symbol"], current=stock["strategy"], proposed=new)
+
+    pr = await private_prs.open("0badc0de", daily=True)
+    assert pr.created and pr.title == f"Move {stock['symbol']} from {stock['strategy']} to {new}"
+    diff = git("diff", "main", "task/3po-0badc0de", cwd=github / "owner/t2-config.git")
+    changed = [x for x in diff.splitlines() if x[:1] in "+-" and x[:3] not in ("+++", "---")]
+    assert len(changed) == 2  # the one line, before and after
+    log = (tmp_path / "bin/gh.log").read_text()
+    assert "in a daily review" in log and "**Close** to turn it down" in log
+    assert "accepted by the operator" not in log
+    assert "--state open" in log  # one closed long ago doesn't stop a new one
+
+    (tmp_path / "bin/state").write_text("MERGED\n")
+    assert await private_prs.state(pr.url) == "MERGED"
