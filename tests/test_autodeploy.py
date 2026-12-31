@@ -12,12 +12,13 @@ import pytest
 from pydantic import ValidationError
 
 from conftest import write_exec
-from t2hq.autodeploy import AutoDeploy, is_running, near_a_run
+from t2hq.autodeploy import AutoDeploy, is_running, near_a_run, write_result
 from t2hq.config import Settings
 from t2hq.droids import DroidError, Droids
 from t2hq.pulls import Pulls, PullsError
 from t2hq.service import Orchestrator
 from t2hq.store import Store
+from t2hq.telegram import StyledText
 from t2hq.versions import version_key
 from test_deploy_pending import commit, estate, git
 from test_service import CHAT, FakeBot
@@ -122,9 +123,7 @@ async def test_a_merged_version_is_released_and_deployed_once(setup: Setup) -> N
         "deploy t2-hq v0.2.0",
     ]
     assert setup.deployed("t2-d2") == "v0.10.0"
-    assert setup.messages()[0] == (
-        "🚀 t2-d2 v0.10.0 deployed (was v0.1.0).\nTo go back: bin/t2-deploy deploy t2-d2 v0.1.0"
-    )
+    assert setup.messages()[0] == "🚀 t2-d2 v0.10.0 deployed (was v0.1.0)."
     assert git("rev-parse", "HEAD", cwd=setup.root / "src/t2-d2") == before
 
 
@@ -273,6 +272,13 @@ async def test_the_orchestrator_passes_results_on_once(setup: Setup, tmp_path: P
     await orchestrator.deploys_once()
     assert [text for text, _ in bot.sent] == expected and len(expected) == 1
 
+    # The Builder's messages come the same way, with the title as a link.
+    links = {"A thing": "https://github.com/owner/t2-d2/pull/34"}
+    write_result(setup.root / "state/deploys", "t2-d2", "t2-d2 #34: A thing", links)
+    await orchestrator.deploys_once()
+    message = bot.sent[-1][0]
+    assert isinstance(message, StyledText) and message.links == links
+
 
 def test_helpers(tmp_path: Path) -> None:
     assert version_key("v0.10.0") > version_key("v0.9.9")
@@ -338,7 +344,7 @@ async def test_a_configuration_is_counted_from_its_tags(setup: Setup, private: P
         push(private, text, file)
         assert await setup.runner.run_once()
         assert git("describe", "--tags", cwd=setup.root / "apps/t2-config") == expected
-    assert "To go back: bin/t2-deploy config v1.4.0, or revert" in setup.messages()[-1]
+    assert "(was v1.4.0)" in setup.messages()[-1]
 
 
 async def test_a_refused_configuration_is_reported_once(setup: Setup, private: Path) -> None:

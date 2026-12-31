@@ -15,8 +15,14 @@ from typing import Any
 
 from .droids import DroidError, Droids, Runner, run_process
 from .prs import PullRequestError, repo_slug
+from .telegram import StyledText
 
 FIELDS = "number,title,url,isDraft,isCrossRepository,mergeable,headRefOid,statusCheckRollup"
+FIELDS += ",author,headRefName"
+# The ``gh`` name and the API name of the same account.
+DEPENDABOT_LOGINS = frozenset({"app/dependabot", "dependabot[bot]"})
+# Updates of the GitHub Actions the workflows use, the only ones that may merge themselves.
+ACTION_UPDATES = "dependabot/github_actions/"
 _PASSED = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
 MAX_TITLE_CHARS = 200
 
@@ -32,6 +38,7 @@ class ReadyPull:
     title: str
     url: str
     head: str
+    action_update: bool = False  # Dependabot's, of a GitHub Action
 
     @property
     def key(self) -> str:
@@ -60,10 +67,10 @@ def is_ready(pull: Mapping[str, Any]) -> bool:
     )
 
 
-def ready_message(pull: ReadyPull) -> str:
-    return (
-        f"🟢 {pull.repo} #{pull.number} is ready to review: checks passed\n{pull.title}\n{pull.url}"
-    )
+def ready_message(pull: ReadyPull) -> StyledText:
+    """One line, with the title as the link."""
+    text = f"🟢 {pull.repo} #{pull.number} is ready to review: {pull.title}"
+    return StyledText(text, {pull.title: pull.url})
 
 
 def error_line(stderr: str) -> str:
@@ -139,6 +146,8 @@ class Pulls:
                     " ".join(str(pull["title"]).split())[:MAX_TITLE_CHARS],
                     str(pull["url"]),
                     str(pull["headRefOid"]),
+                    pull["author"]["login"] in DEPENDABOT_LOGINS
+                    and str(pull["headRefName"]).startswith(ACTION_UPDATES),
                 )
                 for pull in json.loads(out)
                 if is_ready(pull)

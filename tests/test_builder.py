@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from t2hq.builder import Builder, Issue, find_claude, problem, wants_building
+from t2hq.builder import Builder, Issue, find_claude, problem, update_key, wants_building
 from t2hq.droids import DroidError, Droids, ProcessResult, run_process
 from t2hq.policy import REPOS, TRADING_REPOS, Category
 from t2hq.pulls import Pulls, PullsError
@@ -279,7 +279,7 @@ async def test_a_pull_request_someone_changed_is_the_operators(setup: Setup) -> 
     setup.pushed()
     await builder.run_once()
     assert setup.pulls.merges() == 0
-    assert "was changed after it was built" in setup.messages()[-1]
+    assert builder.state["pulls"][0]["yours"] and setup.messages() == []
 
 
 async def test_a_refused_merge_is_not_repeated(setup: Setup) -> None:
@@ -290,7 +290,8 @@ async def test_a_refused_merge_is_not_repeated(setup: Setup) -> None:
     setup.pulls.refuse_merge = True
     await builder.run_once()
     await builder.run_once()
-    assert setup.pulls.merges() == 1 and "so it's yours" in setup.messages()[-1]
+    assert setup.pulls.merges() == 1 and setup.messages() == []
+    assert builder.state["pulls"][0]["itself"] and builder.state["pulls"][0]["yours"]
 
 
 async def test_strategy_files_stop_a_build(setup: Setup) -> None:
@@ -506,7 +507,8 @@ async def test_a_dependabot_update_merges_itself_once_its_checks_pass(setup: Set
     assert await builder.run_once() and await builder.run_once()
     assert setup.pulls.merges() == 1
     [message] = setup.messages()
-    assert "t2-3po #17 merged itself (Category 1: patch, from Dependabot)" in message
+    assert "t2-3po #17 merged itself: " in message
+    assert message.endswith("(Category 1: patch, from Dependabot)")
 
 
 async def test_a_dependabot_update_follows_the_same_switches(setup: Setup) -> None:
@@ -537,8 +539,8 @@ async def test_an_unusual_dependabot_update_is_the_operators(setup: Setup, case:
     builder = setup.make(Category.PATCH)
     assert await builder.run_once() and await builder.run_once()
     assert setup.pulls.merges() == 0
-    [message] = setup.messages()  # told once
-    assert "t2-3po #17 is yours to merge" in message
+    assert setup.messages() == []
+    assert builder.state["told"] == [update_key("t2-3po", 17, "c" * 40)]  # the watcher reads this
 
 
 async def test_a_refused_dependabot_merge_is_not_repeated(setup: Setup) -> None:
@@ -547,4 +549,5 @@ async def test_a_refused_dependabot_merge_is_not_repeated(setup: Setup) -> None:
     builder = setup.make(Category.PATCH)
     assert await builder.run_once() and await builder.run_once()
     assert setup.pulls.merges() == 1
-    assert "so it's yours" in setup.messages()[0]
+    assert setup.messages() == []
+    assert builder.state["told"] == [update_key("t2-3po", 17, "c" * 40)]

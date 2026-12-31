@@ -54,13 +54,16 @@ class DeployError(Exception):
     """A step failed. The message is for the operator."""
 
 
-def write_result(results: Path, name: str, text: str) -> None:
-    """Leave a message for the orchestrator to send to the operator."""
+def write_result(results: Path, name: str, text: str, links: dict[str, str] | None = None) -> None:
+    """Leave a message for the orchestrator to send to the operator.
+
+    ``links`` maps words in the text to the address they open.
+    """
     results.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     path = results / f"{stamp}-{name}.json"
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"text": text}), encoding="utf-8")
+    temporary.write_text(json.dumps({"text": text, "links": links or {}}), encoding="utf-8")
     temporary.replace(path)
 
 
@@ -270,11 +273,7 @@ class AutoDeploy:
                 f"bin/t2-deploy deploy {name} {released}",
             )
             return
-        self._report(
-            name,
-            f"🚀 {name} {released} deployed (was {deployed}).\n"
-            f"To go back: bin/t2-deploy deploy {name} {deployed}",
-        )
+        self._report(name, f"🚀 {name} {released} deployed (was {deployed}).")
 
     async def update_config(self) -> None:
         """Make t2-config's merged ``main`` live, once, if the operator has deployed it before."""
@@ -311,17 +310,16 @@ class AutoDeploy:
                 "It is tried again when its main changes.",
             )
             return
-        text = f"🚀 {CONFIG} {version} is live (was {old})."
+        # What ``bin/t2-deploy config`` takes to go back.
+        back = old if version_key(old) else live[:7]
+        text = f"🚀 {CONFIG} {version} is live (was {back})."
         try:
             # Only what passed its checks and went live becomes a version.
             await self._git(app, "tag", "-a", version, "-m", f"{CONFIG} {version}", merged)
             await self._git(app, "push", "--quiet", "origin", f"refs/tags/{version}")
         except DeployError as exc:
             text += f"\nIts tag couldn't be pushed: {exc}"
-        back = old if version_key(old) else live[:7]
-        self._report(
-            CONFIG, f"{text}\nTo go back: bin/t2-deploy config {back}, or revert the pull request."
-        )
+        self._report(CONFIG, text)
 
     async def run_once(self) -> bool:
         """One pass over the apps. False if something couldn't be checked."""

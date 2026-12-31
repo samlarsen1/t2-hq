@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from t2hq.builder import update_key
 from t2hq.droids import DroidError, Droids, ProcessResult
 from t2hq.policy import REPOS
 from t2hq.pulls import Pulls, PullsError, checks_passed, is_ready
 from t2hq.service import Orchestrator
 from t2hq.store import Store
-from t2hq.telegram import TelegramError
+from t2hq.telegram import StyledText, TelegramError
 from test_service import CHAT, FakeBot
 
 PASSED = {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}
@@ -30,6 +32,8 @@ def pull(number: int = 34, **changes: Any) -> dict[str, Any]:
         "isCrossRepository": False,
         "mergeable": "MERGEABLE",
         "headRefOid": "aaa",
+        "headRefName": "feature/a-thing",
+        "author": {"login": "owner"},
         "statusCheckRollup": [PASSED],
         **changes,
     }
@@ -106,14 +110,55 @@ async def test_announces_each_version_once(
     await orchestrator.pulls_once()
     await orchestrator.pulls_once()
     [(text, buttons)] = bot.sent
-    assert text.startswith("🟢 t2-d2 #34 is ready to review: checks passed\nAdd a thing\n")
     url = "https://github.com/owner/t2-d2/pull/34"
-    assert buttons == [[("🔀 Review and merge on GitHub", url)]]
+    assert text == "🟢 t2-d2 #34 is ready to review: Add a thing"
+    assert isinstance(text, StyledText) and text.links == {"Add a thing": url}
+    assert buttons is None  # the title is the link
 
     github.pulls["t2-d2"] = [pull(34, headRefOid="bbb")]
     await orchestrator.pulls_once()
     assert len(bot.sent) == 2
     assert github.tokens == {"token"}
+
+
+async def test_one_that_merges_itself_is_only_announced_if_it_does_not(
+    watcher: tuple[Orchestrator, FakeBot], github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    orchestrator, bot = watcher
+    orchestrator.patch_repos = frozenset({"t2-r2"})
+    path = orchestrator.droids.state_dir / "builder/state.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    def builder(told: list[str], **entry: Any) -> None:
+        own = {"repo": "t2-r2", "number": 5, "head": "aaa", "itself": True, **entry}
+        path.write_text(json.dumps({"pulls": [own], "told": told}))
+
+    builder([])
+    await orchestrator.pulls_once()
+    update = {
+        "headRefName": "dependabot/github_actions/some/action-1.3.0",
+        "author": {"login": "app/dependabot"},
+    }
+    github.pulls["t2-r2"] = [pull(5), pull(6, **update)]
+    github.pulls["t2-d2"] = [pull(7, **update)]  # never merges itself
+    await orchestrator.pulls_once()
+    assert [text[:12] for text, _ in bot.sent] == ["🟢 t2-d2 #7 i"]
+
+    # Handed over by the Builder: the operator's straight away.
+    builder([update_key("t2-r2", 6, "aaa")], yours=True)
+    await orchestrator.pulls_once()
+    assert [text[:12] for text, _ in bot.sent[1:]] == ["🟢 t2-r2 #5 i", "🟢 t2-r2 #6 i"]
+
+    # Held back, and then nothing merged it.
+    builder([], number=8)
+    github.pulls["t2-r2"] = [pull(8)]
+    await orchestrator.pulls_once()
+    await orchestrator.pulls_once()
+    assert len(bot.sent) == 3
+    monkeypatch.setattr("t2hq.service.MERGE_WAIT", timedelta(0))
+    await orchestrator.pulls_once()
+    await orchestrator.pulls_once()
+    assert len(bot.sent) == 4
 
 
 async def test_only_lists_pull_requests(

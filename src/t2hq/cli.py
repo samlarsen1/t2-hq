@@ -20,6 +20,7 @@ from .digest import advice_messages
 from .droids import Droids
 from .finder import Finder
 from .llm import build_model, describe_error
+from .policy import Category
 from .prs import PullRequestError, PullRequests
 from .pulls import Pulls
 from .sandbox import Sandbox
@@ -107,6 +108,11 @@ async def _serve(settings: Settings) -> int:
         pull_requests=_pull_requests(settings, droids),
         pulls=Pulls(droids, _token(settings), settings.gh_path) if settings.pulls_seconds else None,
         pulls_seconds=settings.pulls_seconds,
+        patch_repos=(
+            settings.auto_merge_repo_names
+            if Category.PATCH in settings.auto_merge_categories
+            else ()
+        ),
     )
     logger.info("t2hq_started apps_dir=%s", settings.apps_dir.resolve())
     try:

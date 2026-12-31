@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 import pytest
 
-from t2hq.telegram import StyledText, Telegram, TelegramError, Update, split_message
+from t2hq.telegram import StyledText, Telegram, TelegramError, Update, link_entities, split_message
 
 
 @pytest.fixture(autouse=True)
@@ -103,6 +103,21 @@ async def test_only_styled_text_is_sent_with_bold_labels() -> None:
         for e in calls[1]["entities"]
     ]
     assert bold == ["🔭 T2-3PO review", "Example & <Co> (EXCO):", "Role:", "Strategy:", "Risk:"]
+
+
+async def test_links_are_sent_on_the_words() -> None:
+    url = "https://github.com/owner/t2-d2/pull/34"
+    text = StyledText("🟢 t2-d2 #34 is ready to review: Fix: a 🚀 thing", {"Fix: a 🚀 thing": url})
+    telegram, calls = client(lambda r: ok({"message_id": 1}))
+    await telegram.send(42, text)
+
+    raw = calls[0]["text"].encode("utf-16-le")
+    assert [
+        (e["type"], raw[2 * e["offset"] : 2 * (e["offset"] + e["length"])].decode("utf-16-le"))
+        for e in calls[0]["entities"]
+    ] == [("bold", "t2-d2 #34 is ready to review:"), ("text_link", "Fix: a 🚀 thing")]
+    assert calls[0]["entities"][1]["url"] == url
+    assert link_entities("another part", text.links) == []
 
 
 async def test_updates_passes_offset_and_timeout() -> None:

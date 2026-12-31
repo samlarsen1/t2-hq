@@ -148,7 +148,8 @@ merge on GitHub.
 Merging is the approval to deploy. Every 10 minutes `t2-hq-deploy.timer` runs `t2-hq auto-deploy`, which
 compares each app's `main` with its latest release. If anything that gets deployed has changed, it runs
 `bin/t2-deploy release` (the droid's tests, then a tag with the next version) and `bin/t2-deploy deploy`,
-and the bot tells you the result and the command to go back.
+and the bot tells you the result and the version it replaced. To go back to that version, run
+`bin/t2-deploy deploy <app> <version>`, or `bin/t2-deploy config <version>` for `t2-config`.
 
 - **Versions count themselves.** The `VERSION` file says only the first two numbers, such as `0.4`. The last
   one is counted from the Git tags after the merge, so nobody has to pick a number and two pull requests
@@ -196,8 +197,11 @@ It can't name 3, 4 or 5. An accepted issue without a category counts as 3.
 - **Dependabot:** its updates of the GitHub Actions the workflows use count as category 1, with the same
   switches. One merges itself only if every commit is Dependabot's own, all it does is move an action that
   was already there to a newer minor or patch release, GitHub confirms that the pinned commit is that
-  release, and the checks pass. For anything else, such as a new major version, the bot says why it is
+  release, and the checks pass. For anything else, such as a new major version, the pull request is
   yours. Its other pull requests, for example for Python packages, are always yours.
+- **Messages:** the bot tells you when a pull request has merged itself, and when one is ready for you. One
+  that is due to merge itself is only announced if it is still open after two hours. The Builder's log says
+  why it left something to you.
 - **A label is only a claim.** What a pull request really changes can raise its category. Even with
   `AUTO_MERGE` on, it waits for you if it touches guarded files (workflows, deploy units, Trading212
   clients, the factory's own rules), adds a dependency, rewrites existing tests or is over 300 lines.
