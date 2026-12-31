@@ -18,6 +18,11 @@ from .prs import PullRequestError, repo_slug
 from .telegram import StyledText
 
 FIELDS = "number,title,url,isDraft,isCrossRepository,mergeable,headRefOid,statusCheckRollup"
+FIELDS += ",author,headRefName"
+# The ``gh`` name and the API name of the same account.
+DEPENDABOT_LOGINS = frozenset({"app/dependabot", "dependabot[bot]"})
+# Updates of the GitHub Actions the workflows use, the only ones that may merge themselves.
+ACTION_UPDATES = "dependabot/github_actions/"
 _PASSED = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
 MAX_TITLE_CHARS = 200
 
@@ -33,6 +38,7 @@ class ReadyPull:
     title: str
     url: str
     head: str
+    action_update: bool = False  # Dependabot's, of a GitHub Action
 
     @property
     def key(self) -> str:
@@ -140,6 +146,8 @@ class Pulls:
                     " ".join(str(pull["title"]).split())[:MAX_TITLE_CHARS],
                     str(pull["url"]),
                     str(pull["headRefOid"]),
+                    pull["author"]["login"] in DEPENDABOT_LOGINS
+                    and str(pull["headRefName"]).startswith(ACTION_UPDATES),
                 )
                 for pull in json.loads(out)
                 if is_ready(pull)

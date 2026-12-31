@@ -45,7 +45,7 @@ from .policy import (
     labelled,
     pinned_update,
 )
-from .pulls import Pulls, PullsError, checks_passed
+from .pulls import ACTION_UPDATES, DEPENDABOT_LOGINS, Pulls, PullsError, checks_passed
 from .sandbox import Sandbox, SandboxError
 from .versions import FILE, VersionError, project_series, series
 
@@ -268,6 +268,22 @@ class Workspace:
         shutil.copyfile(made, self.tree / "uv.lock", follow_symlinks=False)
 
 
+def read_state(state_dir: Path) -> dict[str, Any]:
+    """The Builder's records: its open ``pulls``, and what it has ``told`` or handed over."""
+    try:
+        state = dict(json.loads((state_dir / "builder" / "state.json").read_text("utf-8")))
+    except FileNotFoundError:
+        state = {}
+    for name, empty in (("pulls", []), ("built", []), ("scanned", {}), ("told", [])):
+        state.setdefault(name, empty)
+    return state
+
+
+def update_key(repo: str, number: int, head: str) -> str:
+    """Marks one version of a Dependabot pull request as dealt with."""
+    return f"update/{repo}/{number}/{head}"
+
+
 class Builder:
     def __init__(
         self,
@@ -302,12 +318,7 @@ class Builder:
     # --- State and messages -------------------------------------------------------------------
 
     def _load(self) -> None:
-        try:
-            self.state = dict(json.loads(self._state_path.read_text("utf-8")))
-        except FileNotFoundError:
-            self.state = {}
-        for name, empty in (("pulls", []), ("built", []), ("scanned", {}), ("told", [])):
-            self.state.setdefault(name, empty)
+        self.state = read_state(self.root.parent)
 
     def _save(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -322,9 +333,12 @@ class Builder:
         self, key: str, name: str, text: str, links: dict[str, str] | None = None
     ) -> None:
         if key not in self.state["told"]:
-            self.state["told"] = [*self.state["told"], key][-500:]
-            self._save()
+            self._mark(key)
             self._tell(name, text, links)
+
+    def _mark(self, key: str) -> None:
+        self.state["told"] = [*self.state["told"], key][-500:]
+        self._save()
 
     # --- GitHub -------------------------------------------------------------------------------
 
@@ -397,9 +411,7 @@ class Builder:
                 continue
             if pull["headRefOid"] != entry["head"]:
                 entry["yours"] = True
-                self._tell(
-                    entry["repo"], f"✋ {name} was changed after it was built, so it's yours."
-                )
+                logger.info("left_to_the_operator pull=%s reason=changed since it was built", name)
                 continue
             if pull["mergeable"] != "MERGEABLE" or not checks_passed(
                 pull["statusCheckRollup"] or []
@@ -412,7 +424,7 @@ class Builder:
                 )
             except PullsError as exc:
                 entry["yours"] = True
-                self._tell(entry["repo"], f"✋ {name} couldn't merge itself, so it's yours: {exc}")
+                logger.info("left_to_the_operator pull=%s reason=%s", name, exc)
                 continue
             keep.pop()
             self._tell(
@@ -487,14 +499,14 @@ class Builder:
 
     async def _merge_update(self, slug: str, repo: str, pull: dict[str, Any]) -> None:
         number, head = int(pull["number"]), str(pull["headRefOid"])
-        name, key = f"{repo} #{number}", f"update/{repo}/{number}/{head}"
+        name, key = f"{repo} #{number}", update_key(repo, number, head)
         if (
             key in self.state["told"]
-            or pull["author"]["login"] not in ("app/dependabot", DEPENDABOT)
+            or pull["author"]["login"] not in DEPENDABOT_LOGINS
             or pull["isCrossRepository"]
             or pull["isDraft"]
             or pull["baseRefName"] != "main"
-            or not pull["headRefName"].startswith("dependabot/github_actions/")
+            or not pull["headRefName"].startswith(ACTION_UPDATES)
             or pull["mergeable"] != "MERGEABLE"
             or not checks_passed(pull["statusCheckRollup"] or [])
         ):
@@ -502,14 +514,15 @@ class Builder:
         title = " ".join(str(pull["title"]).split())[:200]
         reasons = await self._update_reasons(slug, repo, number)
         if reasons:
-            text = f"✋ {name} is yours to merge: {title}\nWhy: {'; '.join(reasons)}."
-            self._tell_once(key, repo, text, {title: pull["url"]})
+            logger.info("left_to_the_operator pull=%s reason=%s", name, "; ".join(reasons))
+            self._mark(key)
             return
         argv = ["pr", "merge", str(number), "-R", slug, "--merge", "--match-head-commit", head]
         try:
             await self._gh(*argv)
         except PullsError as exc:
-            self._tell_once(key, repo, f"✋ {name} couldn't merge itself, so it's yours: {exc}")
+            logger.info("left_to_the_operator pull=%s reason=%s", name, exc)
+            self._mark(key)
             return
         text = f"🔀 {name} merged itself: {title} ({Category.PATCH.title}, from Dependabot)"
         self._tell_once(key, repo, text, {title: pull["url"]})
@@ -572,11 +585,9 @@ class Builder:
         )
         url = out.strip().splitlines()[-1]
         entry |= {"number": int(url.rsplit("/", 1)[-1]), "url": url, "head": head}
+        entry["itself"] = not reasons
         self.state["pulls"].append(entry)
         self._save()
-        then = f"Yours to merge: {'; '.join(reasons)}." if reasons else "It merges itself."
-        message = f"🔧 {space.repo} #{entry['number']}: {title}\n{category.title}. {then}"
-        self._tell(space.repo, message, {title: url})
         return url
 
     # --- Category 1: vulnerable dependencies --------------------------------------------------

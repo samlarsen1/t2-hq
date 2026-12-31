@@ -197,8 +197,11 @@ It can't name 3, 4 or 5. An accepted issue without a category counts as 3.
 - **Dependabot:** its updates of the GitHub Actions the workflows use count as category 1, with the same
   switches. One merges itself only if every commit is Dependabot's own, all it does is move an action that
   was already there to a newer minor or patch release, GitHub confirms that the pinned commit is that
-  release, and the checks pass. For anything else, such as a new major version, the bot says why it is
+  release, and the checks pass. For anything else, such as a new major version, the pull request is
   yours. Its other pull requests, for example for Python packages, are always yours.
+- **Messages:** the bot tells you when a pull request has merged itself, and when one is ready for you. One
+  that is due to merge itself is only announced if it is still open after two hours. The Builder's log says
+  why it left something to you.
 - **A label is only a claim.** What a pull request really changes can raise its category. Even with
   `AUTO_MERGE` on, it waits for you if it touches guarded files (workflows, deploy units, Trading212
   clients, the factory's own rules), adds a dependency, rewrites existing tests or is over 300 lines.

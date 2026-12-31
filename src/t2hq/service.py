@@ -6,11 +6,13 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from pydantic_ai.messages import ModelMessage
 
+from .builder import read_state, update_key
 from .digest import (
     ACCEPT,
     OPEN_PR,
@@ -23,7 +25,7 @@ from .digest import (
 from .droids import DROIDS, SUGGESTION_ID, DroidError, Droids
 from .policy import REPOS
 from .prs import PullRequestError, PullRequests
-from .pulls import Pulls, PullsError, ready_message
+from .pulls import Pulls, PullsError, ReadyPull, ready_message
 from .store import Store
 from .telegram import Buttons, StyledText, TelegramError, Update
 
@@ -41,6 +43,9 @@ T2-HQ watches the droids and answers questions about them. It can read and dry-r
 /reset   forget this conversation
 Anything else is a question, for example "what did d2 do today?" or "dry-run k2"."""
 
+# The Builder looks every 20 minutes, but not while it is building something.
+MERGE_WAIT = timedelta(hours=2)
+
 Ask = Callable[[str, list[ModelMessage]], Awaitable[str]]
 
 
@@ -53,8 +58,8 @@ class Bot(Protocol):
 
 
 def merge_buttons(url: str) -> Buttons:
-    """The button on every message that asks for a merge. The github.com pull request link is one
-    the GitHub mobile app can open; merging happens there, never here."""
+    """The button on a pull request opened from a suggestion. The github.com link is one the GitHub
+    mobile app can open; merging happens there, never here."""
     if not PULL_REQUEST_URL.match(url):
         raise ValueError("not a GitHub pull request link")
     return [[("🔀 Review and merge on GitHub", url)]]
@@ -97,6 +102,7 @@ class Orchestrator:
         pull_requests: PullRequests | None = None,
         pulls: Pulls | None = None,
         pulls_seconds: int = 300,
+        patch_repos: Collection[str] = (),
     ) -> None:
         self.bot = bot
         self.chat_id = chat_id
@@ -108,6 +114,8 @@ class Orchestrator:
         self.pull_requests = pull_requests
         self.pulls = pulls
         self.pulls_seconds = pulls_seconds
+        # Where Dependabot's updates merge themselves.
+        self.patch_repos = frozenset(patch_repos)
         self._tasks: set[asyncio.Task[None]] = set()
 
     async def run_forever(self) -> None:
@@ -342,10 +350,12 @@ class Orchestrator:
         """Announce each pull request that has become ready, once per version of it.
 
         A repository's first listing only records what is already there, so nothing floods in. A
-        repository that can't be read doesn't hold up the others.
+        repository that can't be read doesn't hold up the others. One that is about to merge itself
+        isn't announced, unless it is still open after ``MERGE_WAIT``.
         """
         if self.pulls is None:
             return
+        builder = read_state(self.droids.state_dir)
         owner = await self.pulls.owner()
         for repo in REPOS:
             try:
@@ -358,11 +368,33 @@ class Orchestrator:
                 if self.store.is_seen("pull", pull.key):
                     continue
                 if seeded:
-                    text = ready_message(pull)
-                    await self.bot.send(self.chat_id, text, merge_buttons(pull.url))
+                    if self._merges_itself(pull, builder) and not self._waited(pull):
+                        continue
+                    await self.bot.send(self.chat_id, ready_message(pull))
                 self.store.mark_seen("pull", pull.key)
             if not seeded:
                 self.store.set(f"pulls_seeded:{repo}", "1")
+
+    def _merges_itself(self, pull: ReadyPull, builder: dict[str, Any]) -> bool:
+        """Whether the Builder is going to merge this version, going by its own records."""
+        if pull.action_update:
+            handed_over = update_key(pull.repo, pull.number, pull.head) in builder["told"]
+            return pull.repo in self.patch_repos and not handed_over
+        return any(
+            (entry["repo"], entry["number"], entry["head"]) == (pull.repo, pull.number, pull.head)
+            and entry.get("itself", False)
+            and not entry.get("yours", False)
+            for entry in builder["pulls"]
+        )
+
+    def _waited(self, pull: ReadyPull) -> bool:
+        """Whether this version has been held back for ``MERGE_WAIT``, in case nothing merges it."""
+        key, now = f"held:{pull.key}", datetime.now(UTC)
+        since = self.store.get(key)
+        if since is None:
+            self.store.set(key, now.isoformat())
+            return False
+        return now - datetime.fromisoformat(since) >= MERGE_WAIT
 
     async def pulls_loop(self) -> None:
         if self.pulls is None:
