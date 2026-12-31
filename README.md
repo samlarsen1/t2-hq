@@ -1,36 +1,186 @@
-# T2-HQ — headquarters for the T2 droids
+# T2-HQ: headquarters for the T2 droids
 
-The hub repo for a small system of Trading212 automation droids. It holds the system-level
-plan and architecture now, and will hold the orchestrator later: a PydanticAI agent, reached
-through Telegram, that reports on the droids and passes on strategy advice from `t2-3po`.
+T2 is a small team of robots that looks after a [Trading212](https://www.trading212.com) share portfolio.
+One buys on dips, one takes some profit when a holding has run up, one advises, and the others keep the
+records straight. They run on one Linux computer and report to their owner on Telegram.
 
-## The system
+**You write the rules, the droids follow them, and nothing changes the rules without you.**
 
-| Repo | Role | Trading212 access | Runs |
+This repository is the hub: the design, the deploy tool, the example configuration, and the Telegram
+assistant that ties the droids together.
+
+> **This is a personal project, not financial advice.** Two of the droids can place real orders with real
+> money. The example settings are made up and aren't recommendations. T2 isn't connected with Trading212.
+
+## Meet the droids
+
+| App | What it does | Trading212 access | Runs |
 |---|---|---|---|
-| `t2-d2` | buys dips (DCA) across UK, US and EU stocks | places buy orders | systemd timers, one per trading session |
-| `t2-k2` | harvests gains from overbought holdings | places sell orders | weekly timer |
-| `t2-bb8` | harvests the Trading212 instrument list | metadata only | weekly timer |
-| `t2-3po` | advisory council: reviews theses, strategy and configuration | read-only | daily review, weekly advice, monthly holdings check |
-| `t2-r2` | trade ledger: every order and fill, and who placed it | read-only | daily timer |
-| `t2-core` | shared library: the price store | none | library, no timer |
-| **t2-hq** (this repo) | plan, contract, deploy tool, and the orchestrator: a read-only Telegram assistant | none | long-running service |
+| [t2-d2](https://github.com/samlarsen1/t2-d2) | **The buyer.** Buys small amounts of the stocks you chose when their price dips, across the UK, US and Europe | places buy orders | in the trading sessions you set |
+| [t2-k2](https://github.com/samlarsen1/t2-k2) | **The seller.** Sells part of a holding when it has made a good gain and looks overbought | places sell orders | weekly |
+| [t2-3po](https://github.com/samlarsen1/t2-3po) | **The adviser.** Checks your stocks against your investment thesis with AI, and suggests changes to the rules | read-only | daily reviews, weekly advice, monthly check of what you hold |
+| [t2-r2](https://github.com/samlarsen1/t2-r2) | **The record keeper.** Logs every order and who placed it, and compares the results with an index fund | read-only | daily |
+| [t2-bb8](https://github.com/samlarsen1/t2-bb8) | **The scout.** Keeps an up-to-date list of everything Trading212 offers | instrument list only | weekly |
+| [t2-core](https://github.com/samlarsen1/t2-core) | **The shared toolbox.** One store of daily share prices | none | a library, so it never runs alone |
+| **t2-hq** (you are here) | **Headquarters.** Answers questions on Telegram, passes on advice, deploys updates and helps maintain the code | none | always on |
 
-All seven repos live under the same GitHub owner. Clone them side by side:
+There is one more folder, `t2-config`. It holds your own stocks and rules, it is private, and
+[you make it yourself](#your-configuration).
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    you(["You"])
+    config["<b>t2-config</b> (private)<br/>stocks, schedules,<br/>strategy, thesis"]
+    d2["<b>t2-d2</b><br/>buys dips"]
+    k2["<b>t2-k2</b><br/>takes profit"]
+    c3po["<b>t2-3po</b><br/>advises"]
+    hq["<b>t2-hq</b><br/>Telegram assistant"]
+    t212[("Trading212")]
+
+    you -->|"write the rules"| config
+    config --> d2 & k2 & c3po
+    d2 -->|"buy orders"| t212
+    k2 -->|"sell orders"| t212
+    c3po -->|"suggestions"| hq
+    hq <-->|"questions, advice, alerts"| you
+```
+
+- **Trading is plain rules, with no AI.** `t2-d2` and `t2-k2` do exactly what the configuration says. No
+  AI and no chat message can place an order.
+- **The AI only advises.** `t2-3po` can suggest moving a stock to another strategy or adding a new one. If
+  you agree, one tap opens a pull request, and it takes effect only when you merge it.
+- **Each droid stands alone.** Each has its own timer, keys and environment. If the assistant, the AI or
+  another droid is down, the rest carry on.
+- **Everything leaves a trace.** Every run writes a [report](CONTRACT.md), every order is in the ledger,
+  and every rule change is in Git.
+
+A review from `t2-3po` looks like this on Telegram (a made-up company):
+
+> 🔭 **T2-3PO review**
+>
+> 🟢 **Example Co (EXCO):** opinion BUY, aim for 3% of portfolio (now 1.2%)<br>
+> ✅ **Thesis fit:** good, with risks – Clean energy<br>
+> 🚀 **Role:** growth · **Strategy:** mild, no change<br>
+> 💡 **Why:** Its order book is growing and it has the cash to deliver it.<br>
+> ⚠️ **Risk:** A few large customers make up most of its sales.
+
+[ARCHITECTURE.md](ARCHITECTURE.md) has the full diagrams, and who may do what.
+
+## Your configuration
+
+**The code is public. What you trade, when and why is not.** Your choices live in four files, in a private
+repository of your own called `t2-config`, beside the apps:
+
+```
+t2/
+  t2-config/           private, yours
+    stocks.yaml        WHAT   the stocks that may be bought, and a strategy for each
+    strategy.yaml      HOW    what each strategy counts as a dip, how much to buy, when to sell
+    schedules.yaml     WHEN   the trading sessions, and the market holidays to skip
+    thesis.md          WHY    what you believe about the world, in your own words
+  t2-hq/  t2-d2/  t2-k2/  t2-3po/  ...
+```
+
+| File | Used by | Example |
+|---|---|---|
+| `stocks.yaml` | t2-d2, t2-k2, t2-3po, t2-hq | [stocks.example.yaml](examples/stocks.example.yaml) |
+| `strategy.yaml` | t2-d2 (`buy`), t2-k2 (`sell`), t2-3po, t2-hq | [strategy.example.yaml](examples/strategy.example.yaml) |
+| `schedules.yaml` | t2-d2, t2-3po, t2-hq | [schedules.example.yaml](examples/schedules.example.yaml) |
+| `thesis.md` | t2-3po | [thesis.example.md](examples/thesis.example.md) |
+
+### Following one stock through the files
+
+The files refer to each other by name. This is GSK in the examples, shortened:
+
+```yaml
+# stocks.yaml: GSK may be bought, the deep_value way
+- symbol: GSK
+  t212_ticker: GSKl_EQ
+  strategy: deep_value
+
+# strategy.yaml: what deep_value means
+deep_value:
+  min_quarter_change_pct: -25.0       # one of its triggers: down 25% in a quarter
+  max_position_increase_pct: 2.0      # add at most 2% to the holding at a time
+  max_portfolio_weight_pct: 4.0       # stop buying at 4% of the portfolio
+  trade_sessions: [weekly_check]      # only look in this session
+
+# schedules.yaml: when weekly_check runs
+weekly_check:
+  schedule: "Tue 15:00 Europe/London"
+  action: trade
+```
+
+So every Tuesday at 15:00, `t2-d2` checks whether GSK has had a long slide. If it has, and the limits for
+the whole account allow it (cash to keep back, trades per run, days between purchases), it buys a little.
+
+Selling is separate. Once a week `t2-k2` looks at everything you hold, listed or not, and uses the `sell`
+half of `strategy.yaml` to decide what looks overbought and how much to sell. You can sell less of the
+stocks on some strategies than others, or name stocks never to sell.
+
+To treat a stock differently, change its `strategy` in `stocks.yaml`. To change how every stock on a
+strategy behaves, edit that strategy. You can add strategies of your own.
+
+### How the apps find it
+
+One setting names the folder:
 
 ```bash
-mkdir -p "$T2_SRC" && cd "$T2_SRC"
-for repo in t2-hq t2-d2 t2-k2 t2-bb8 t2-3po t2-r2 t2-core; do git clone "git@github.com:<owner>/$repo.git"; done
+T2_CONFIG_DIR=../t2-config      # starts at the app's own folder, so it works wherever the apps sit
 ```
+
+For deployed apps, set it once in `~/.config/t2/deploy.conf`. For a checkout, put it in front of the
+command or in that app's `.env`.
+
+- **Without it,** each app uses the made-up examples and says so, so you can try any of them straight
+  after cloning. `t2-d2` and `t2-k2` refuse to place real orders that way.
+- **If it is wrong,** the app stops and says where it looked. It never falls back to the examples.
+- **Keys and passwords don't go here.** They stay in each app's own `.env`, which no script here touches.
+
+### Changing it
+
+1. Edit the files on a branch, or tap **📝 Open PR** on a suggestion from `t2-3po`.
+2. Check them with `uv run t2-hq check-config ../t2-config`, which lists everything to fix.
+3. Merge the pull request. Only you can: nothing in T2 merges a change to `t2-config`.
+4. If you use the [deploy runner](#automatic-deploys), it checks the files again and makes them live within
+   about 10 minutes, away from any trading session, and the bot tells you. If a check fails, the previous
+   version stays live.
+
+[**The configuration guide**](examples/README.md) has the step-by-step setup, how to go back, and how to
+keep it private.
+
+## Try it
+
+You need Linux with systemd, Python 3.12 or later, [uv](https://docs.astral.sh/uv/) and a Trading212 API
+key. Start with a **demo account**, which both trading droids support.
+
+1. Clone the repositories side by side:
+
+   ```bash
+   mkdir -p ~/src/t2 && cd ~/src/t2
+   for repo in t2-hq t2-d2 t2-k2 t2-bb8 t2-3po t2-r2 t2-core; do
+     git clone "https://github.com/samlarsen1/$repo.git"
+   done
+   ```
+
+2. Follow the README of the droid you want, starting with [t2-d2](https://github.com/samlarsen1/t2-d2).
+   You don't need all of them. `t2-d2` and `t2-k2` start in dry-run mode, where they show what they would
+   do and order nothing.
+3. [Make your own `t2-config`](examples/README.md#set-up-your-own) when you are ready to use your own
+   stocks.
+4. Deploy with [`bin/t2-deploy`](#tools), and [set up the Telegram bot](#setting-it-up).
 
 ## Documents
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): diagrams of how the pieces fit together.
-- [PLAN.md](PLAN.md): the design, the work to get there in order, and the decisions made so far.
+- [examples](examples/README.md): the configuration guide, and an example of each file.
 - [CONTRACT.md](CONTRACT.md): what every droid does at the edges: run reports, exit codes, locks.
-- [examples](examples/README.md): your own stocks, schedules, strategy and thesis, and how to keep them
-  private.
+- [PLAN.md](PLAN.md): the design, the work to get there in order, and the decisions made so far.
 - [docs/decisions](docs/decisions/README.md): decisions between options, one file each.
+
+The rest of this page is about running T2-HQ itself.
 
 ## Tools
 
@@ -138,7 +288,7 @@ requests write access.
 
 Every 5 minutes (`PULLS_SECONDS`; 0 turns it off) t2-hq lists the open pull requests on all seven
 repositories with `gh`. When one isn't a draft, has no conflicts and all its checks have passed, it
-sends the title with a **🔀 Review and merge on GitHub** button. You get one message per version, so
+sends one line, with the title as a link. You get one message per version, so
 new commits are announced again once their checks pass. Pull requests from forks are left out, and
 those already ready the first time t2-hq looks aren't announced. It only reads: you review and
 merge on GitHub.
@@ -262,18 +412,6 @@ uv run t2-hq open-pr e3a79f4f              # a suggestion's change, as a pull re
 
 Set `APPS_DIR` to the deployed apps directory when running from a development checkout.
 
-## How the pieces relate
-
-- **Each droid stands alone.** It runs from its own systemd timer with its own `.env` and
-  virtual environment, and keeps working if every other part is down.
-- **`t2-d2` and `t2-k2` trade on their own.** They follow the rules in their YAML configuration.
-  No LLM and no Telegram approval sits in the order path.
-- **`t2-3po` advises.** It reads the other droids' configuration and run reports and suggests
-  changes, such as moving a stock from `mild` to `moderate` or adding a holding. The operator
-  decides.
-- **`t2-hq` connects them to the operator.** It runs droids as subprocesses, reads their reports,
-  and talks to the operator through Telegram. It never places an order.
-
 ## Layout on disk
 
 Two directories, chosen per installation:
@@ -297,7 +435,5 @@ uv run mypy
 
 ## Status
 
-Steps 1 to 5 of [PLAN.md](PLAN.md) are done: the repos are linked, every droid follows the
-contract, `bin/t2-deploy` deploys them, `t2-3po advise` suggests configuration changes, the
-orchestrator connects it all to Telegram, and an accepted suggestion becomes a pull request. Next
-is step 6, the shared `t2-core` library.
+Everything on this page is built and in use. [PLAN.md](PLAN.md) has the history and the next steps, and
+ideas are in the [issues](https://github.com/samlarsen1/t2-hq/issues).
