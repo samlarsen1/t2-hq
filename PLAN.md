@@ -471,14 +471,15 @@ Per lot, from the ledger and the price store:
 - **Grouped by source** (and for the droids, by mode and session) to chart cumulative excess
   return, hit rate and average excess return per trade for `manual`, `t2-d2` and `t2-k2`.
 - **Money-weighted return (XIRR) per source**, from each source's cash flows, plus the current
-  value of its remaining lots. For sold shares, lots are matched first in, first out within the
-  same source.
+  value of its remaining lots.
+- **Profit made by selling**, per source that placed the sale, from Trading212's own figure. Matching
+  sales to purchases within one source can't work for `t2-k2`, which only sells.
 
 *(In review: `t2-r2` `t2r2 performance`, stacked on the ledger.)* Per-lot returns go to a
 `lot_performance` table and the per-source comparison to `source_performance`, both rebuilt on
 every run and exported with `t2r2 export`. The default benchmark is `VWRP.L` (FTSE All-World in
-GBP). XIRR per source counts the buy lots as if held; first-in-first-out realised profit is still
-to do. The Sheets sink will write both tables as tabs, refreshed daily, ready to chart.
+GBP). XIRR per source counts the buy lots as if held; the profit made by selling is kept apart, in
+`realised_profit`. The Sheets sink will write both tables as tabs, refreshed daily, ready to chart.
 
 ### Commands
 
@@ -580,7 +581,7 @@ weekly ──▶ [Ideator] ──issues (label: idea)──▶ backlog: t2-hq is
    and `risk:trading` for anything touching order code or `stocks.yaml`. A GitHub project gives
    the board. A decision between options is recorded in `docs/decisions/NNN-<name>.md` in the
    same pull request as the change; this file stays the narrative of where T2 is going. The
-   follow-ups already known (Sheets sink, FIFO realised profit per source, the backtester, moving
+   follow-ups already known (Sheets sink, realised profit per source, the backtester, moving
    the droids onto `t2-core`) are the first issues.
 2. **Ideator.** Weekly, as a cloud scheduled agent or scheduled GitHub Action. Reads this plan,
    open issues (no duplicates), CI failures, and a weekly digest exported by `t2-hq`: failed
