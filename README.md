@@ -437,3 +437,7 @@ uv run mypy
 
 Everything on this page is built and in use. [PLAN.md](PLAN.md) has the history and the next steps, and
 ideas are in the [issues](https://github.com/samlarsen1/t2-hq/issues).
+
+## License
+
+[MIT](LICENSE)
