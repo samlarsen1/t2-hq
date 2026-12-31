@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 import pytest
 
-from t2hq.telegram import Telegram, TelegramError, Update, split_message
+from t2hq.telegram import StyledText, Telegram, TelegramError, Update, split_message
 
 
 @pytest.fixture(autouse=True)
@@ -82,6 +82,27 @@ async def test_send_puts_buttons_on_the_last_part() -> None:
     assert calls[1]["reply_markup"] == {
         "inline_keyboard": [[{"text": "✅ Accept", "callback_data": "acc:x"}]]
     }
+
+
+async def test_only_styled_text_is_sent_with_bold_labels() -> None:
+    text = (
+        "🔭 T2-3PO review\n\n"
+        "🟢 Example & <Co> (EXCO): opinion BUY\n"
+        "🚀 Role: growth · Strategy: mild, no change\n"
+        "⚠️ Risk: *none*, at 10:30 or so"
+    )
+    telegram, calls = client(lambda r: ok({"message_id": 1}))
+    await telegram.send(42, text)
+    await telegram.send(42, StyledText(text))
+
+    assert "entities" not in calls[0] and calls[1]["text"] == text
+    # Telegram counts in UTF-16 units.
+    raw = text.encode("utf-16-le")
+    bold = [
+        raw[2 * e["offset"] : 2 * (e["offset"] + e["length"])].decode("utf-16-le")
+        for e in calls[1]["entities"]
+    ]
+    assert bold == ["🔭 T2-3PO review", "Example & <Co> (EXCO):", "Role:", "Strategy:", "Risk:"]
 
 
 async def test_updates_passes_offset_and_timeout() -> None:
