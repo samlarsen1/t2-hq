@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable, Collection
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
@@ -33,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 # The longest wait between failed polls, in seconds. It starts at 1 and doubles.
 MAX_POLL_BACKOFF = 60.0
-PULL_REQUEST_URL = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+$")
+PULL_REQUEST_URL = re.compile(r"^https://github\.com/[\w.-]+/([\w.-]+)/pull/(\d+)$")
 FAILED = frozenset({"failed", "config_error"})
 HELP = """\
 T2-HQ watches the droids and answers questions about them. It can read and dry-run, never trade.
@@ -45,6 +46,11 @@ Anything else is a question, for example "what did d2 do today?" or "dry-run k2"
 
 # The Builder looks every 20 minutes, but not while it is building something.
 MERGE_WAIT = timedelta(hours=2)
+# How often a daily suggestion's pull request is tried, a minute apart, before the operator gets the
+# buttons instead.
+OPEN_TRIES = 5
+# How often to ask GitHub whether the operator has merged or closed those pull requests, in seconds.
+ANSWER_SECONDS = 300
 
 Ask = Callable[[str, list[ModelMessage]], Awaitable[str]]
 
@@ -117,6 +123,7 @@ class Orchestrator:
         # Where Dependabot's updates merge themselves.
         self.patch_repos = frozenset(patch_repos)
         self._tasks: set[asyncio.Task[None]] = set()
+        self._answers_due = 0.0
 
     async def run_forever(self) -> None:
         self.seed_watch()
@@ -315,12 +322,16 @@ class Orchestrator:
 
     async def watch_once(self) -> None:
         await self.deploys_once()
+        daily: list[tuple[str, dict[str, Any]]] = []
         for path in self.droids.advice_files():
             if self.store.is_seen("advice", path.name):
                 continue
             run = self.droids.read_advice(path)
             if run is None:
                 continue  # still being written; try again next time
+            if run.get("source") == "review":
+                daily.append((path.name, run))  # after the review itself, below
+                continue
             await self._notify("advice", path.name, advice_messages(run))
         for name in DROIDS:
             for path in self.droids.report_paths(name):
@@ -337,6 +348,88 @@ class Orchestrator:
                 if report.get("status") in FAILED:
                     messages.append((failure_alert(report), None))
                 await self._notify("report", key, messages)
+        for key, run in daily:
+            await self.open_daily_pulls(key, run)
+        await self.answers_once()
+
+    async def open_daily_pulls(self, key: str, run: dict[str, Any]) -> None:
+        """Open a pull request for each change a daily review suggests, and say it is ready."""
+        waiting = False
+        for suggestion in run.get("suggestions") or []:
+            part = f"{key}#{suggestion.get('id')}"
+            if self.store.is_seen("daily", part):
+                continue
+            if await self._open_daily_pull(part, suggestion):
+                self.store.mark_seen("daily", part)
+            else:
+                waiting = True
+        if not waiting:
+            self.store.mark_seen("advice", key)
+
+    async def _open_daily_pull(self, part: str, suggestion: dict[str, Any]) -> bool:
+        """True once the operator has been told; False to try again on the next pass.
+
+        One that is still open from an earlier review isn't announced again. If it can't be opened,
+        the operator gets the suggestion with its buttons.
+        """
+        suggestion_id = str(suggestion.get("id"))
+        try:
+            if self.pull_requests is None:
+                raise PullRequestError("pull requests aren't set up")
+            pr = await self.pull_requests.open(suggestion_id, daily=True)
+        except (PullRequestError, DroidError) as exc:
+            tries = int(self.store.get(f"tries:{part}") or 0) + 1
+            self.store.set(f"tries:{part}", str(tries))
+            logger.warning("daily_pull_failed id=%s tries=%d error=%s", suggestion_id, tries, exc)
+            if self.pull_requests is not None and tries < OPEN_TRIES:
+                return False
+            text, buttons = advice_messages({"suggestions": [suggestion]})[1]
+            await self.bot.send(
+                self.chat_id,
+                StyledText(f"⚠️ Couldn't open a pull request for this: {exc}\n\n{text}"),
+                buttons,
+            )
+            return True
+        self._save_daily_pulls({**self._daily_pulls(), suggestion_id: pr.url})
+        if not self.store.is_seen("daily_pull", pr.url):
+            match = PULL_REQUEST_URL.match(pr.url)
+            if match is None:
+                raise ValueError("not a GitHub pull request link")
+            pull = ReadyPull(match.group(1), int(match.group(2)), pr.title, pr.url, head="")
+            await self.bot.send(self.chat_id, ready_message(pull))
+            self.store.mark_seen("daily_pull", pr.url)
+        return True
+
+    def _daily_pulls(self) -> dict[str, str]:
+        """The daily suggestions waiting for an answer: suggestion id to pull request."""
+        return dict(json.loads(self.store.get("daily_pulls") or "{}"))
+
+    def _save_daily_pulls(self, pulls: dict[str, str]) -> None:
+        self.store.set("daily_pulls", json.dumps(pulls))
+
+    async def answers_once(self) -> None:
+        """Record in t2-3po what the operator did with each daily suggestion's pull request:
+        merged is accepted, and closed is rejected, so that it isn't suggested again for a while."""
+        waiting = self._daily_pulls()
+        if not waiting or self.pull_requests is None or time.monotonic() < self._answers_due:
+            return
+        self._answers_due = time.monotonic() + ANSWER_SECONDS
+        for suggestion_id, url in list(waiting.items()):
+            try:
+                state = await self.pull_requests.state(url)
+                if state not in ("MERGED", "CLOSED"):
+                    continue
+                result = await self.droids.decide(
+                    suggestion_id, state == "MERGED", f"{state.lower()} {url}"
+                )
+            except (PullRequestError, DroidError) as exc:
+                logger.warning("daily_answer_failed id=%s error=%s", suggestion_id, exc)
+                continue
+            if result.returncode != 0:
+                logger.warning("daily_answer_not_recorded id=%s", suggestion_id)
+                continue
+            del waiting[suggestion_id]
+            self._save_daily_pulls(waiting)
 
     async def watch_loop(self) -> None:
         while True:

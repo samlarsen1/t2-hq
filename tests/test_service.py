@@ -374,7 +374,7 @@ class FakePullRequests:
         self.fail = fail
         self.opened: list[str] = []
 
-    async def open(self, suggestion_id: str) -> PullRequest:
+    async def open(self, suggestion_id: str, daily: bool = False) -> PullRequest:
         if self.fail:
             raise PullRequestError("the config has changed")
         self.opened.append(suggestion_id)

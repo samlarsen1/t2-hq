@@ -6,7 +6,7 @@
 1    Patches, vulnerabilities    on its own                         on its own, once switched on
 2    Small improvements          on its own, from a labelled issue  on its own, once switched on
 3    New features                once the issue is ``accepted``     the operator
-4    Stock configuration         the operator's Open PR button      the operator
+4    Stock configuration         a daily review, or Open PR button  the operator
 5    Strategy and thesis         the operator's Open PR button      the operator
 ===  ==========================  =================================  ==============================
 

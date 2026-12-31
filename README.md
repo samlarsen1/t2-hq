@@ -227,9 +227,10 @@ place, change or cancel an order.
 - **Commands:** `/status` (versions, last runs, next timers), `/advice` (open suggestions),
   `/reset` (forget the conversation), `/help`.
 - **It tells you** when t2-3po's weekly advice is ready, one message per suggestion; after each
-  t2-3po review, each stock's recommendation in at most five lines; the monthly
+  t2-3po review, each stock's recommendation in at most five lines, and
+  [a pull request](#pull-requests-for-suggestions) if it suggests another strategy; the monthly
   check of what you hold, as an overview and then a few holdings to a message; and when any droid run
-  fails. It also tells you when a pull request on any T2 repository is ready to review (see below). Each suggestion has three buttons:
+  fails. It also tells you when a pull request on any T2 repository is ready to review (see below). Each suggestion in the weekly advice and the monthly check has three buttons:
   - **📝 Open PR:** t2-hq makes the change in a pull request on the droid's repository, for you
     to review and merge, and records the suggestion as accepted.
   - **✅ Accept:** you've made the change yourself.
@@ -260,9 +261,15 @@ journalctl --user -u t2-hq.service -f      # its log
 systemctl --user restart t2-hq.service     # after editing .env
 ```
 
-### Pull requests for accepted suggestions
+### Pull requests for suggestions
 
-When you press 📝 Open PR, code (not the model) makes the change:
+A change of strategy suggested by a **daily review** needs no button. A minute or so after the review, t2-hq
+opens the pull request and sends one line with its link. **Merge** it to accept. **Close** it to turn it down:
+t2-hq tells t2-3po, which doesn't suggest the same change again for 90 days. If the same change is suggested
+while its pull request is still open, nothing more is sent. This only ever happens on your private `t2-config`,
+and nothing merges it but you. If the pull request can't be opened, you get the suggestion with its buttons.
+
+For the others, press 📝 Open PR. Either way, code (not the model) makes the change:
 
 1. It reads the stored suggestion from t2-3po's advice and works in its own clone of the droid's
    repository, or of `t2-config` once `T2_CONFIG_DIR` is set, under `var/repos/`, reset to the latest `main`. Your development checkouts are
@@ -337,7 +344,7 @@ with Claude Code, on your own login. How much it may do alone depends on the kin
 | 1 Vulnerability or patch (`cat:1-patch`) | on its own | itself, if `AUTO_MERGE` includes 1 |
 | 2 Small improvement (`cat:2-improvement`) | on its own, once an issue has the label | itself, if `AUTO_MERGE` includes 2 |
 | 3 New feature (`cat:3-feature`) | when you add `accepted` | you |
-| 4 Stock configuration (`cat:4-config`) | when you press Open PR on a t2-3po suggestion | you |
+| 4 Stock configuration (`cat:4-config`) | when a daily review suggests another strategy, or you press Open PR on a t2-3po suggestion | you |
 | 5 Strategy or thesis (`cat:5-thesis`) | when you press Open PR on a t2-3po suggestion | you |
 
 **`AUTO_MERGE` is empty by default, so you merge everything.** Set it to `1`, and later `1,2`, in `.env`.
