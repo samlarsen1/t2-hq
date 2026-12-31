@@ -1,5 +1,7 @@
 # T2-HQ: headquarters for the T2 droids
 
+<p align="center"><img src="images/t2-logo.jpg" width="320" alt="T2: a worn robot cube with a camera lens, and a screen showing a share chart and the words BUY/SELL"></p>
+
 T2 is a small team of robots that looks after a [Trading212](https://www.trading212.com) share portfolio.
 One buys on dips, one takes some profit when a holding has run up, one advises, and the others keep the
 records straight. They run on one Linux computer and report to their owner on Telegram.
@@ -14,15 +16,15 @@ assistant that ties the droids together.
 
 ## Meet the droids
 
-| App | What it does | Trading212 access | Runs |
-|---|---|---|---|
-| [t2-d2](https://github.com/samlarsen1/t2-d2) | **The buyer.** Buys small amounts of the stocks you chose when their price dips, across the UK, US and Europe | places buy orders | in the trading sessions you set |
-| [t2-k2](https://github.com/samlarsen1/t2-k2) | **The seller.** Sells part of a holding when it has made a good gain and looks overbought | places sell orders | weekly |
-| [t2-3po](https://github.com/samlarsen1/t2-3po) | **The adviser.** Checks your stocks against your investment thesis with AI, and suggests changes to the rules | read-only | daily reviews, weekly advice, monthly check of what you hold |
-| [t2-r2](https://github.com/samlarsen1/t2-r2) | **The record keeper.** Logs every order and who placed it, and compares the results with an index fund | read-only | daily |
-| [t2-bb8](https://github.com/samlarsen1/t2-bb8) | **The scout.** Keeps an up-to-date list of everything Trading212 offers | instrument list only | weekly |
-| [t2-core](https://github.com/samlarsen1/t2-core) | **The shared toolbox.** One store of daily share prices | none | a library, so it never runs alone |
-| **t2-hq** (you are here) | **Headquarters.** Answers questions on Telegram, passes on advice, deploys updates and helps maintain the code | none | always on |
+| | App | What it does | Trading212 access | Runs |
+|---|---|---|---|---|
+| <img src="images/t2-d2.jpg" width="110" alt="t2-d2: a domed robot with amber panels"> | [t2-d2](https://github.com/samlarsen1/t2-d2) | **The buyer.** Buys small amounts of the stocks you chose when their price dips, across the UK, US and Europe | places buy orders | in the trading sessions you set |
+| <img src="images/t2-k2.jpg" width="110" alt="t2-k2: a tall dark robot"> | [t2-k2](https://github.com/samlarsen1/t2-k2) | **The seller.** Sells part of a holding when it has made a good gain and looks overbought | places sell orders | weekly |
+| <img src="images/t2-3po.jpg" width="110" alt="t2-3po: a golden robot"> | [t2-3po](https://github.com/samlarsen1/t2-3po) | **The adviser.** Checks your stocks against your investment thesis with AI, and suggests changes to the rules | read-only | daily reviews, weekly advice, monthly check of what you hold |
+| <img src="images/t2-r2.jpg" width="110" alt="t2-r2: a blue and cream robot printing a list"> | [t2-r2](https://github.com/samlarsen1/t2-r2) | **The record keeper.** Logs every order and who placed it, and compares the results with an index fund | read-only | daily |
+| <img src="images/t2-bb8.jpg" width="110" alt="t2-bb8: a round orange robot"> | [t2-bb8](https://github.com/samlarsen1/t2-bb8) | **The scout.** Keeps an up-to-date list of everything Trading212 offers | instrument list only | weekly |
+| <img src="images/t2-core.jpg" width="110" alt="t2-core: a walking box with a database on its screen"> | [t2-core](https://github.com/samlarsen1/t2-core) | **The shared toolbox.** One store of daily share prices | none | a library, so it never runs alone |
+| <img src="images/t2-hq.jpg" width="110" alt="t2-hq: a command post with a satellite dish"> | **t2-hq** (you are here) | **Headquarters.** Answers questions on Telegram, passes on advice, deploys updates and helps maintain the code | none | always on |
 
 There is one more folder, `t2-config`. It holds your own stocks and rules, it is private, and
 [you make it yourself](#your-configuration).
