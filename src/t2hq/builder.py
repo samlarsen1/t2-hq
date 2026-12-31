@@ -315,14 +315,16 @@ class Builder:
         temporary.write_text(json.dumps(self.state, indent=1), "utf-8")
         temporary.replace(self._state_path)
 
-    def _tell(self, name: str, text: str) -> None:
-        write_result(self.results, name, text)
+    def _tell(self, name: str, text: str, links: dict[str, str] | None = None) -> None:
+        write_result(self.results, name, text, links)
 
-    def _tell_once(self, key: str, name: str, text: str) -> None:
+    def _tell_once(
+        self, key: str, name: str, text: str, links: dict[str, str] | None = None
+    ) -> None:
         if key not in self.state["told"]:
             self.state["told"] = [*self.state["told"], key][-500:]
             self._save()
-            self._tell(name, text)
+            self._tell(name, text, links)
 
     # --- GitHub -------------------------------------------------------------------------------
 
@@ -415,8 +417,8 @@ class Builder:
             keep.pop()
             self._tell(
                 entry["repo"],
-                f"🔀 {name} merged itself ({Category(entry['category']).title}).\n"
-                f"{entry['title']}\n{entry['url']}",
+                f"🔀 {name} merged itself: {entry['title']} ({Category(entry['category']).title})",
+                {entry["title"]: entry["url"]},
             )
         self.state["pulls"] = keep
         self._save()
@@ -500,8 +502,8 @@ class Builder:
         title = " ".join(str(pull["title"]).split())[:200]
         reasons = await self._update_reasons(slug, repo, number)
         if reasons:
-            text = f"✋ {name} is yours to merge: {'; '.join(reasons)}.\n{title}\n{pull['url']}"
-            self._tell_once(key, repo, text)
+            text = f"✋ {name} is yours to merge: {title}\nWhy: {'; '.join(reasons)}."
+            self._tell_once(key, repo, text, {title: pull["url"]})
             return
         argv = ["pr", "merge", str(number), "-R", slug, "--merge", "--match-head-commit", head]
         try:
@@ -509,8 +511,8 @@ class Builder:
         except PullsError as exc:
             self._tell_once(key, repo, f"✋ {name} couldn't merge itself, so it's yours: {exc}")
             return
-        text = f"🔀 {name} merged itself ({Category.PATCH.title}, from Dependabot).\n{title}"
-        self._tell_once(key, repo, f"{text}\n{pull['url']}")
+        text = f"🔀 {name} merged itself: {title} ({Category.PATCH.title}, from Dependabot)"
+        self._tell_once(key, repo, text, {title: pull["url"]})
 
     # --- Checking and publishing --------------------------------------------------------------
 
@@ -573,7 +575,8 @@ class Builder:
         self.state["pulls"].append(entry)
         self._save()
         then = f"Yours to merge: {'; '.join(reasons)}." if reasons else "It merges itself."
-        self._tell(space.repo, f"🔧 {space.repo}: {title}\n{category.title}. {then}\n{url}")
+        message = f"🔧 {space.repo} #{entry['number']}: {title}\n{category.title}. {then}"
+        self._tell(space.repo, message, {title: url})
         return url
 
     # --- Category 1: vulnerable dependencies --------------------------------------------------

@@ -25,7 +25,7 @@ from .policy import REPOS
 from .prs import PullRequestError, PullRequests
 from .pulls import Pulls, PullsError, ready_message
 from .store import Store
-from .telegram import Buttons, TelegramError, Update
+from .telegram import Buttons, StyledText, TelegramError, Update
 
 logger = logging.getLogger(__name__)
 
@@ -267,12 +267,14 @@ class Orchestrator:
             if self.store.is_seen("deploy", path.name):
                 continue
             try:
-                text = str(json.loads(path.read_text(encoding="utf-8"))["text"])
+                result = json.loads(path.read_text(encoding="utf-8"))
+                text, links = str(result["text"]), dict(result.get("links") or {})
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 logger.warning("deploy_result_unreadable name=%s error=%s", path.name, exc)
                 self.store.mark_seen("deploy", path.name)
             else:
-                await self._notify("deploy", path.name, [(text, None)])
+                message = StyledText(text, links) if links else text
+                await self._notify("deploy", path.name, [(message, None)])
 
     async def _notify(
         self, kind: str, key: str, messages: list[tuple[str, Buttons | None]]

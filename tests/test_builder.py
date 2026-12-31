@@ -506,7 +506,8 @@ async def test_a_dependabot_update_merges_itself_once_its_checks_pass(setup: Set
     assert await builder.run_once() and await builder.run_once()
     assert setup.pulls.merges() == 1
     [message] = setup.messages()
-    assert "t2-3po #17 merged itself (Category 1: patch, from Dependabot)" in message
+    assert "t2-3po #17 merged itself: " in message
+    assert message.endswith("(Category 1: patch, from Dependabot)")
 
 
 async def test_a_dependabot_update_follows_the_same_switches(setup: Setup) -> None:

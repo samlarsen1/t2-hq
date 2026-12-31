@@ -14,7 +14,7 @@ from t2hq.policy import REPOS
 from t2hq.pulls import Pulls, PullsError, checks_passed, is_ready
 from t2hq.service import Orchestrator
 from t2hq.store import Store
-from t2hq.telegram import TelegramError
+from t2hq.telegram import StyledText, TelegramError
 from test_service import CHAT, FakeBot
 
 PASSED = {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}
@@ -106,8 +106,9 @@ async def test_announces_each_version_once(
     await orchestrator.pulls_once()
     await orchestrator.pulls_once()
     [(text, buttons)] = bot.sent
-    assert text.startswith("🟢 t2-d2 #34 is ready to review: checks passed\nAdd a thing\n")
     url = "https://github.com/owner/t2-d2/pull/34"
+    assert text == "🟢 t2-d2 #34 is ready to review: Add a thing"
+    assert isinstance(text, StyledText) and text.links == {"Add a thing": url}
     assert buttons == [[("🔀 Review and merge on GitHub", url)]]
 
     github.pulls["t2-d2"] = [pull(34, headRefOid="bbb")]

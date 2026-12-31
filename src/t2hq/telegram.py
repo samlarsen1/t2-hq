@@ -88,7 +88,17 @@ def split_message(text: str, limit: int = MAX_MESSAGE) -> list[str]:
 
 
 class StyledText(str):
-    """A message to send with its headings and labels in bold. The text itself stays plain."""
+    """A message to send with its headings and labels in bold, and some of its words as links.
+
+    ``links`` maps words in the text to the address they open. The text itself stays plain.
+    """
+
+    links: dict[str, str]
+
+    def __new__(cls, text: str, links: dict[str, str] | None = None) -> StyledText:
+        styled = super().__new__(cls, text)
+        styled.links = links or {}
+        return styled
 
 
 # A label ends in a colon, at the start of a line (after any emoji) or after a " · ".
@@ -113,6 +123,20 @@ def bold_entities(text: str) -> list[dict[str, Any]]:
     return [
         {"type": "bold", "offset": _utf16(text[:start]), "length": _utf16(text[start:end])}
         for start, end in spans
+    ]
+
+
+def link_entities(text: str, links: dict[str, str]) -> list[dict[str, Any]]:
+    """Where Telegram should show a link: the last place each of ``links`` appears."""
+    return [
+        {
+            "type": "text_link",
+            "offset": _utf16(text[:start]),
+            "length": _utf16(words),
+            "url": url,
+        }
+        for words, url in links.items()
+        if words and (start := text.rfind(words)) != -1
     ]
 
 
@@ -180,7 +204,7 @@ class Telegram:
     async def send(self, chat_id: int, text: str, buttons: Buttons | None = None) -> int:
         """Send text, split if long; buttons go on the last part. Returns its message id.
 
-        A ``StyledText`` gets its headings and labels in bold; anything else is sent as it is.
+        A ``StyledText`` gets its bold labels and links; anything else is sent as it is.
         """
         message_id = 0
         parts = split_message(text)
@@ -191,7 +215,7 @@ class Telegram:
                 "disable_web_page_preview": True,
             }
             if isinstance(text, StyledText):
-                params["entities"] = bold_entities(part)
+                params["entities"] = [*bold_entities(part), *link_entities(part, text.links)]
             if buttons and index == len(parts) - 1:
                 params["reply_markup"] = _keyboard(buttons)
             result = await self._call("sendMessage", **params)

@@ -15,6 +15,7 @@ from typing import Any
 
 from .droids import DroidError, Droids, Runner, run_process
 from .prs import PullRequestError, repo_slug
+from .telegram import StyledText
 
 FIELDS = "number,title,url,isDraft,isCrossRepository,mergeable,headRefOid,statusCheckRollup"
 _PASSED = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
@@ -60,10 +61,10 @@ def is_ready(pull: Mapping[str, Any]) -> bool:
     )
 
 
-def ready_message(pull: ReadyPull) -> str:
-    return (
-        f"🟢 {pull.repo} #{pull.number} is ready to review: checks passed\n{pull.title}\n{pull.url}"
-    )
+def ready_message(pull: ReadyPull) -> StyledText:
+    """One line, with the title as the link."""
+    text = f"🟢 {pull.repo} #{pull.number} is ready to review: {pull.title}"
+    return StyledText(text, {pull.title: pull.url})
 
 
 def error_line(stderr: str) -> str:

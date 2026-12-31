@@ -148,7 +148,8 @@ merge on GitHub.
 Merging is the approval to deploy. Every 10 minutes `t2-hq-deploy.timer` runs `t2-hq auto-deploy`, which
 compares each app's `main` with its latest release. If anything that gets deployed has changed, it runs
 `bin/t2-deploy release` (the droid's tests, then a tag with the next version) and `bin/t2-deploy deploy`,
-and the bot tells you the result and the command to go back.
+and the bot tells you the result and the version it replaced. To go back to that version, run
+`bin/t2-deploy deploy <app> <version>`, or `bin/t2-deploy config <version>` for `t2-config`.
 
 - **Versions count themselves.** The `VERSION` file says only the first two numbers, such as `0.4`. The last
   one is counted from the Git tags after the merge, so nobody has to pick a number and two pull requests
