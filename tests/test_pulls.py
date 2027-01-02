@@ -12,6 +12,7 @@ import pytest
 
 from t2hq.builder import update_key
 from t2hq.droids import DroidError, Droids, ProcessResult
+from t2hq.finder import Private, log_problems
 from t2hq.policy import REPOS
 from t2hq.pulls import Pulls, PullsError, checks_passed, is_ready
 from t2hq.service import Orchestrator
@@ -213,6 +214,20 @@ async def test_errors_from_gh(droids: Droids) -> None:
     for runner in (missing, slow, garbled):
         with pytest.raises(PullsError):
             await Pulls(droids, runner=runner).ready("owner", "t2-d2")
+
+
+async def test_a_timeout_is_reported_as_one(droids: Droids) -> None:
+    async def slow(*_: Any) -> ProcessResult:
+        raise DroidError("gh timed out after 60s")
+
+    with pytest.raises(PullsError) as caught:
+        await Pulls(droids, runner=slow).ready("owner", "t2-d2")
+    assert str(caught.value) == "gh timed out after 60s"
+
+    # So the Finder leaves out a one-off, and still sees one that keeps happening.
+    line = f"WARNING t2hq.service pulls_failed repo=t2-d2 error={caught.value}"
+    assert log_problems([line] * 2, "t2-hq", Private([])) == []
+    assert [item.count for item in log_problems([line] * 3, "t2-hq", Private([]))] == [3]
 
 
 @pytest.mark.parametrize(

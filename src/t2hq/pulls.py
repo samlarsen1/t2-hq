@@ -102,7 +102,10 @@ class Pulls:
             env["GH_TOKEN"] = self.github_token
         try:
             result = await self._run(argv, Path.cwd(), env, timeout)
-        except (DroidError, OSError) as exc:
+        except DroidError as exc:
+            # A timeout. Its message says so, which the Finder needs to see a connection problem.
+            raise PullsError(str(exc)) from None
+        except OSError as exc:
             raise PullsError(f"{argv[0]}: {type(exc).__name__}") from None
         if result.returncode != 0:
             raise PullsError(f"{argv[0]} failed: {error_line(result.stderr)[:300]}")
