@@ -300,7 +300,8 @@ repositories with `gh`. When one isn't a draft, has no conflicts and all its che
 sends one line, with the title as a link. You get one message per version, so
 new commits are announced again once their checks pass. Pull requests from forks are left out, and
 those already ready the first time t2-hq looks aren't announced. It only reads: you review and
-merge on GitHub.
+merge on GitHub. If GitHub can't be read or takes too long, the log says why and the next look tries
+again.
 
 ### Automatic deploys
 
