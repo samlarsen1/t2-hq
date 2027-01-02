@@ -8,6 +8,9 @@ tool (`bin/t2-deploy`) and the orchestrator: uv project (Python 3.12), `src/t2hq
 uv run pytest && uv run ruff check . && uv run mypy      # before every commit
 ```
 
+**Setting up a computer, or moving to a new one?** Follow [docs/new-machine.md](docs/new-machine.md), and never
+let two computers run the droids at once.
+
 ## Sibling repos
 
 Checked out side by side in one development directory, and deployed side by side in one apps

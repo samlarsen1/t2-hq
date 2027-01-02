@@ -179,6 +179,7 @@ key. Start with a **demo account**, which both trading droids support.
 - [ARCHITECTURE.md](ARCHITECTURE.md): diagrams of how the pieces fit together.
 - [examples](examples/README.md): the configuration guide, and an example of each file.
 - [CONTRACT.md](CONTRACT.md): what every droid does at the edges: run reports, exit codes, locks.
+- [docs/new-machine.md](docs/new-machine.md): set everything up on a new computer, or move it from an old one.
 - [PLAN.md](PLAN.md): the design, the work to get there in order, and the decisions made so far.
 - [docs/decisions](docs/decisions/README.md): decisions between options, one file each.
 
